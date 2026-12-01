@@ -1,0 +1,112 @@
+# Run and Sync the Local Prototype
+
+Status: In-Progress
+Last Updated: 2026-11-30
+
+## Requirements
+
+- Python 3.10 or later
+- A Google Cloud project with the Google Sheets API enabled (for API sync)
+
+Install the project and its Google API dependencies from the repository root:
+
+```sh
+python -m pip install -e .
+```
+
+## Configure a personal Google account
+
+For a local test using your own Google account, authorize user OAuth through
+Application Default Credentials (ADC). The account you sign in with must
+already have permission to view the spreadsheet.
+
+1. Create or choose a Google Cloud project and enable the
+   [Google Sheets API](https://console.cloud.google.com/flows/enableapi?apiid=sheets.googleapis.com).
+2. In Google Auth Platform, configure the consent screen. Choose **External**
+   for a personal Google account, leave the app in **Testing**, and add your
+   account as a test user.
+3. Create an OAuth client ID with application type **Desktop app**. Download
+   its JSON file outside the repository.
+4. Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install)
+   if needed, then run:
+
+   ```sh
+   gcloud auth application-default login \
+     --client-id-file="/absolute/path/to/oauth-client.json" \
+     --scopes="https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/spreadsheets.readonly"
+   ```
+
+5. Complete the browser sign-in with the Google account that can view the
+   sheet and approve the requested access. The app itself requests the
+   read-only Sheets scope. This creates local ADC credentials
+   under your home directory; the app discovers them without a credentials
+   path.
+6. Set the spreadsheet ID:
+
+   ```sh
+   export SPOTS_SPREADSHEET_ID="your-spreadsheet-id"
+   ```
+
+The OAuth client JSON and generated ADC file must stay out of source control.
+Do not set `GOOGLE_APPLICATION_CREDENTIALS` for this login method; if it is
+already set, unset it so ADC uses the user login instead.
+
+The app requests only the Sheets read-only scope. A service account is another
+option, mainly for a hosted bot, but it is not required for this personal
+local test.
+
+## Sync and query
+
+```sh
+python -m date_plan_concierge sync
+python -m date_plan_concierge benchmarks
+```
+
+The first command reads the `Spot` tab and replaces `data/spots.sqlite3` with
+a validated snapshot. The database is local and ignored by Git. Run `sync`
+again whenever you want to refresh it. The benchmark command asks for the
+budget basis (per item, per person, or per group). Add new listings as rows in
+the Google Sheet's `Spot` tab, then run `sync` again to refresh the local
+snapshot. New rows must follow the existing columns and validation rules.
+
+Pass a spreadsheet ID explicitly if you do not want to set the environment
+variable:
+
+```sh
+python -m date_plan_concierge sync --spreadsheet-id "your-spreadsheet-id"
+```
+
+To run benchmarks against a specific date:
+
+```sh
+python -m date_plan_concierge benchmarks --today 2026-12-05
+```
+
+The default date is determined in Asia/Manila. “This weekend” means the
+Saturday and Sunday calculated from that date.
+
+## CSV fallback
+
+For offline testing, export the `Spot` tab as CSV and run:
+
+```sh
+python -m date_plan_concierge /path/to/Spot.csv --today 2026-12-05
+```
+
+## Tests
+
+Run all unit tests from the repository root:
+
+```sh
+python -m unittest
+```
+
+## Input and output notes
+
+- The sync uses the API in read-only mode; the program never edits the sheet.
+- The parser accepts comma-formatted numeric values such as `2,499`.
+- Invalid rows or API failures produce an error. Because validation happens
+  before the SQLite transaction, failed syncs do not replace the last good
+  snapshot.
+- The script reports possibilities and missing evidence explicitly; it does
+  not look up live hours, distance, prices, or event announcements.

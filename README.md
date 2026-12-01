@@ -1,1 +1,92 @@
-# date-plan-concierge
+# Date Plan Concierge
+
+The Python prototype reads the Google Sheets `Spot` tab with read-only
+permissions, validates its rows, and stores a local SQLite snapshot. Google
+Sheets remains the source of truth. Telegram and AI integrations are not
+implemented yet.
+
+## Install
+
+Use Python 3.10 or later:
+
+```sh
+python -m pip install -e .
+```
+
+## Configure Google Sheets access with a personal account
+
+For local development with your own Google account, use user OAuth through
+Application Default Credentials (ADC). This lets the app read sheets that
+your account can already view; you do not need to create or share the sheet
+with a separate service account.
+
+1. Create or choose a Google Cloud project and
+   [enable the Google Sheets API](https://console.cloud.google.com/flows/enableapi?apiid=sheets.googleapis.com).
+2. In Google Auth Platform, configure the OAuth consent screen. For a personal
+   Google account, choose **External**, keep the app in **Testing**, and add
+   your Google account as a test user.
+3. Create an OAuth client ID of type **Desktop app** and download its JSON
+   file somewhere **outside this repository**.
+4. Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install)
+   if it is not already installed. In the terminal, authorize ADC with the
+   scopes required by `gcloud` and the app:
+
+   ```sh
+   gcloud auth application-default login \
+     --client-id-file="/absolute/path/to/oauth-client.json" \
+     --scopes="https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/spreadsheets.readonly"
+   ```
+
+5. In the browser window, sign in with the personal account that can view the
+   spreadsheet and approve the requested access. The app itself requests the
+   read-only Sheets scope.
+6. Set the spreadsheet ID:
+
+   ```sh
+   export SPOTS_SPREADSHEET_ID="your-spreadsheet-id"
+   ```
+
+The OAuth client JSON is used during the login flow. `gcloud` stores the
+resulting ADC credentials in your home directory, where the application finds
+them automatically. Do not commit the OAuth JSON or ADC credentials. If
+`GOOGLE_APPLICATION_CREDENTIALS` is set, it takes precedence over the local ADC
+login; unset it when you intend to use these personal-account credentials.
+
+The app requests only the `spreadsheets.readonly` scope. The service-account
+method remains an option for a future hosted bot, but is unnecessary for this
+personal local test.
+
+## Sync and run benchmarks
+
+From the repository root:
+
+```sh
+python -m date_plan_concierge sync
+python -m date_plan_concierge benchmarks
+```
+
+The sync reads `Spot!A:R`, validates the complete response, and atomically
+replaces `data/spots.sqlite3`. No database changes are made if the API read or
+validation fails. Re-run `sync` to refresh the snapshot.
+
+For a specific date:
+
+```sh
+python -m date_plan_concierge benchmarks --today 2026-12-05
+```
+
+The default date and weekend calculations use Asia/Manila. For offline
+benchmarking, the CSV workflow remains available:
+
+```sh
+python -m date_plan_concierge /path/to/Spot.csv
+```
+
+For more details, see the [local prototype guide](docs/guides/run-local-prototype.md)
+and [architecture notes](docs/architecture/local-prototype.md).
+
+## Tests
+
+```sh
+python -m unittest
+```
