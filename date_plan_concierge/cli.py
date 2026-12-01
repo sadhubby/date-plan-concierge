@@ -1,0 +1,118 @@
+"""Command-line entry points for syncing and querying spot listings."""
+
+import argparse
+import os
+import sqlite3
+import sys
+from collections.abc import Sequence
+from datetime import date, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from .benchmarks import run_benchmarks
+from .csv_source import load_spots as load_spots_from_csv
+from .google_sheets import load_spots_from_sheet
+from .repository import load_spots as load_spots_from_database
+from .repository import replace_spots
+
+DEFAULT_DATABASE = Path("data/spots.sqlite3")
+
+
+def _today_in_manila() -> date:
+    return datetime.now(ZoneInfo("Asia/Manila")).date()
+
+
+def _add_today_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--today",
+        type=date.fromisoformat,
+        default=_today_in_manila(),
+        help="override today's date in YYYY-MM-DD format (default: Asia/Manila)",
+    )
+
+
+def _run_csv_command(arguments: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(
+        description="Run benchmark checks against a CSV export of the Spot tab."
+    )
+    parser.add_argument("csv_file", type=Path, help="CSV export of the Spot sheet")
+    _add_today_argument(parser)
+    args = parser.parse_args(arguments)
+
+    spots = load_spots_from_csv(args.csv_file)
+    run_benchmarks(spots, args.today)
+    return 0
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Sync Google Sheets listings to SQLite and run benchmark checks."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    sync_parser = commands.add_parser(
+        "sync", help="read the Spot tab and atomically replace the SQLite snapshot"
+    )
+    sync_parser.add_argument(
+        "--spreadsheet-id",
+        default=os.environ.get("SPOTS_SPREADSHEET_ID"),
+        help="Google spreadsheet ID (or set SPOTS_SPREADSHEET_ID)",
+    )
+    sync_parser.add_argument(
+        "--database",
+        type=Path,
+        default=DEFAULT_DATABASE,
+        help=f"SQLite database path (default: {DEFAULT_DATABASE})",
+    )
+
+    benchmark_parser = commands.add_parser(
+        "benchmarks", help="run the benchmark checks from the SQLite snapshot"
+    )
+    benchmark_parser.add_argument(
+        "--database",
+        type=Path,
+        default=DEFAULT_DATABASE,
+        help=f"SQLite database path (default: {DEFAULT_DATABASE})",
+    )
+    _add_today_argument(benchmark_parser)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run a CSV benchmark, Sheets sync, or SQLite-backed benchmark command."""
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments and arguments[0] not in {"sync", "benchmarks", "-h", "--help"}:
+        try:
+            return _run_csv_command(arguments)
+        except (OSError, ValueError, sqlite3.Error, RuntimeError) as error:
+            print(f"Error: {error}", file=sys.stderr)
+            return 2
+        except EOFError:
+            print(
+                "Error: budget basis input ended before the checks completed.",
+                file=sys.stderr,
+            )
+            return 2
+
+    parser = _build_parser()
+    args = parser.parse_args(arguments)
+    try:
+        if args.command == "sync":
+            if not args.spreadsheet_id:
+                raise ValueError(
+                    "Provide --spreadsheet-id or set SPOTS_SPREADSHEET_ID"
+                )
+            spots = load_spots_from_sheet(args.spreadsheet_id)
+            replace_spots(args.database, spots)
+            print(f"Synced {len(spots)} listings to {args.database}")
+            return 0
+
+        spots = load_spots_from_database(args.database)
+        run_benchmarks(spots, args.today)
+    except (OSError, ValueError, sqlite3.Error, RuntimeError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 2
+    except EOFError:
+        print("Error: budget basis input ended before the checks completed.", file=sys.stderr)
+        return 2
+    return 0
