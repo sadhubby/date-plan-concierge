@@ -1,0 +1,295 @@
+"""Focused tests for CSV loading, matching rules, and benchmark output."""
+
+import csv
+import sqlite3
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from datetime import date
+from decimal import Decimal
+from io import StringIO
+from pathlib import Path
+from typing import Mapping
+from unittest.mock import patch
+
+from date_plan_concierge.benchmarks import run_benchmarks
+from date_plan_concierge.cli import main
+from date_plan_concierge.csv_source import load_spots
+from date_plan_concierge.google_sheets import load_spots_from_sheet
+from date_plan_concierge.matching import (
+    classify_price,
+    date_range_covers,
+    explicitly_at_landmark,
+)
+from date_plan_concierge.models import Spot
+from date_plan_concierge.spot_parser import HEADERS
+from date_plan_concierge.repository import (
+    load_spots as load_spots_from_database,
+    replace_spots,
+)
+
+
+class FakeRequest:
+    def __init__(self, response: Mapping[str, object]) -> None:
+        self.response = response
+
+    def execute(self) -> Mapping[str, object]:
+        return self.response
+
+
+class FakeValues:
+    def __init__(self, response: Mapping[str, object]) -> None:
+        self.response = response
+        self.request_arguments: dict[str, str] = {}
+
+    def get(self, **kwargs: str) -> FakeRequest:
+        self.request_arguments = kwargs
+        return FakeRequest(self.response)
+
+
+class FakeSpreadsheet:
+    def __init__(self, values: FakeValues) -> None:
+        self._values = values
+
+    def values(self) -> FakeValues:
+        return self._values
+
+
+class FakeSheetsService:
+    def __init__(self, response: Mapping[str, object]) -> None:
+        self.values_resource = FakeValues(response)
+
+    def spreadsheets(self) -> FakeSpreadsheet:
+        return FakeSpreadsheet(self.values_resource)
+
+
+class ConciergeTests(unittest.TestCase):
+    def make_spot(
+        self,
+        *,
+        id: str = "SP-0001",
+        name: str = "Sample",
+        category: str = "Cafe",
+        area: str = "BGC",
+        location_detail: str = "",
+        min_spend_php: Decimal | None = Decimal("100"),
+        max_spend_php: Decimal | None = Decimal("500"),
+        spend_basis: str = "per item",
+        is_temporary: bool = False,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> Spot:
+        return Spot(
+            id=id,
+            name=name,
+            category=category,
+            area=area,
+            location_detail=location_detail,
+            address_or_map_link="",
+            min_spend_php=min_spend_php,
+            max_spend_php=max_spend_php,
+            spend_basis=spend_basis,
+            is_temporary=is_temporary,
+            start_date=start_date,
+            end_date=end_date,
+            schedule_notes="",
+            tags="",
+            notes="",
+            source_url="",
+            last_verified_on=None,
+            status="Active",
+        )
+
+    def test_classifies_definite_and_partial_price_ranges(self) -> None:
+        definite = self.make_spot(max_spend_php=Decimal("400"))
+        possible = self.make_spot(max_spend_php=Decimal("900"))
+
+        self.assertEqual(
+            classify_price(definite, Decimal("500"), "per item", inclusive=False),
+            "definite",
+        )
+        self.assertEqual(
+            classify_price(possible, Decimal("500"), "per item", inclusive=False),
+            "possible",
+        )
+
+    def test_budget_basis_mismatch_is_not_compared(self) -> None:
+        spot = self.make_spot(spend_basis="per item")
+
+        self.assertEqual(
+            classify_price(spot, Decimal("500"), "per person"),
+            "incomparable",
+        )
+
+    def test_under_budget_excludes_value_equal_to_budget(self) -> None:
+        spot = self.make_spot(
+            min_spend_php=Decimal("500"), max_spend_php=Decimal("1000")
+        )
+
+        self.assertEqual(
+            classify_price(spot, Decimal("500"), "per item", inclusive=False),
+            "no_match",
+        )
+
+    def test_landmark_requires_explicit_location_text(self) -> None:
+        at_rockwell = self.make_spot(
+            location_detail="Power Plant Mall, Rockwell Center"
+        )
+        only_same_city = self.make_spot(
+            area="Makati", location_detail="Glorietta 4"
+        )
+
+        self.assertTrue(explicitly_at_landmark(at_rockwell, "Rockwell"))
+        self.assertFalse(explicitly_at_landmark(only_same_city, "Rockwell"))
+
+    def test_popup_dates_include_start_and_end_day(self) -> None:
+        popup = self.make_spot(
+            is_temporary=True,
+            start_date=date(2026, 12, 5),
+            end_date=date(2026, 12, 6),
+        )
+
+        self.assertTrue(date_range_covers(popup, date(2026, 12, 5)))
+        self.assertTrue(date_range_covers(popup, date(2026, 12, 6)))
+        self.assertFalse(date_range_covers(popup, date(2026, 12, 7)))
+
+    def test_loads_formatted_numbers_and_skips_empty_sheet_rows(self) -> None:
+        row = dict.fromkeys(HEADERS, "")
+        row.update(
+            {
+                "id": "SP-0009",
+                "name": "Common Room",
+                "category": "Gift Shop",
+                "area": "Makati",
+                "location_detail": "Power Plant Mall, Rockwell Center",
+                "min_spend_php": "150",
+                "max_spend_php": "2,499",
+                "spend_basis": "per item",
+                "is_temporary": "FALSE",
+                "last_verified_on": "11/30/2026",
+                "status": "Active",
+            }
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            csv_path = Path(directory) / "spots.csv"
+            with csv_path.open("w", newline="", encoding="utf-8") as csv_file:
+                writer = csv.DictWriter(csv_file, fieldnames=HEADERS)
+                writer.writeheader()
+                writer.writerow(row)
+                writer.writerow({"is_temporary": "FALSE"})
+
+            spots = load_spots(csv_path)
+
+        self.assertEqual(len(spots), 1)
+        self.assertEqual(spots[0].max_spend_php, Decimal("2499"))
+        self.assertEqual(spots[0].last_verified_on, date(2026, 11, 30))
+
+    def test_sheets_source_requests_read_only_formatted_values(self) -> None:
+        row = dict.fromkeys(HEADERS, "")
+        row.update(
+            {
+                "id": "SP-0001",
+                "name": "Temporary market",
+                "category": "Market/Pop-up",
+                "area": "Makati",
+                "min_spend_php": "150",
+                "max_spend_php": "1,250",
+                "spend_basis": "per item",
+                "is_temporary": "TRUE",
+                "start_date": "12/05/2026",
+                "end_date": "12/06/2026",
+                "status": "Active",
+            }
+        )
+        service = FakeSheetsService({"values": [list(HEADERS), list(row.values())]})
+
+        spots = load_spots_from_sheet("spreadsheet-id", service=service)
+
+        self.assertEqual(len(spots), 1)
+        self.assertEqual(spots[0].max_spend_php, Decimal("1250"))
+        self.assertTrue(spots[0].is_temporary)
+        self.assertEqual(spots[0].start_date, date(2026, 12, 5))
+        self.assertEqual(
+            service.values_resource.request_arguments,
+            {
+                "spreadsheetId": "spreadsheet-id",
+                "range": "'Spot'!A:R",
+                "valueRenderOption": "FORMATTED_VALUE",
+            },
+        )
+
+    def test_sqlite_snapshot_round_trip_and_failed_sync_is_atomic(self) -> None:
+        original = self.make_spot(
+            id="SP-0001",
+            min_spend_php=Decimal("100.25"),
+            start_date=date(2026, 12, 5),
+        )
+        duplicate = self.make_spot(id="SP-0002")
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "data" / "spots.sqlite3"
+            replace_spots(database_path, [original])
+
+            self.assertEqual(load_spots_from_database(database_path), [original])
+            with self.assertRaises(sqlite3.IntegrityError):
+                replace_spots(database_path, [duplicate, duplicate])
+
+            self.assertEqual(load_spots_from_database(database_path), [original])
+
+    def test_sync_command_writes_fetched_records_to_sqlite(self) -> None:
+        spot = self.make_spot()
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "spots.sqlite3"
+            with (
+                patch(
+                    "date_plan_concierge.cli.load_spots_from_sheet",
+                    return_value=[spot],
+                ),
+                redirect_stdout(StringIO()),
+            ):
+                exit_code = main(
+                    [
+                        "sync",
+                        "--spreadsheet-id",
+                        "test-sheet",
+                        "--database",
+                        str(database_path),
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(load_spots_from_database(database_path), [spot])
+
+    def test_benchmarks_report_partial_match_and_no_popups(self) -> None:
+        common_room = self.make_spot(
+            id="SP-0009",
+            name="Common Room",
+            category="Gift Shop",
+            area="Makati",
+            location_detail="Power Plant Mall, Rockwell Center",
+            min_spend_php=Decimal("150"),
+            max_spend_php=Decimal("2499"),
+        )
+        output: list[str] = []
+        answers = iter(("1", "1"))
+        prompts: list[str] = []
+
+        def answer_prompt(prompt: str) -> str:
+            self.assertIn("budget basis?", prompt)
+            prompts.append(prompt)
+            return next(answers)
+
+        run_benchmarks(
+            [common_room],
+            date(2026, 11, 30),
+            input_fn=answer_prompt,
+            output_fn=output.append,
+        )
+
+        self.assertIn("[1] per item, [2] per person", prompts[0])
+        self.assertTrue(any("Possible: Common Room" in line for line in output))
+        self.assertTrue(any("No confirmed Rockwell pop-up" in line for line in output))
+        self.assertTrue(any("No active, date-confirmed Makati pop-up" in line for line in output))
+
+
+if __name__ == "__main__":
+    unittest.main()
