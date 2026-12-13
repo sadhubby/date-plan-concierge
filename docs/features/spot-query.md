@@ -101,3 +101,15 @@ Exact note wording, helper names, and test layout.
   located at Rockwell is recorded within PHP 800 on this basis." when no
   Rockwell gift shop is within budget (previously it only said none was
   recorded at all).
+- The Makati pop-up benchmark's empty message now reads "No active,
+  date-confirmed Makati pop-up tagged arts or crafts is recorded for today."
+- Needs-check cafe lines state their own reason from the match notes
+  ("price not recorded" for unpriced spots, the basis mismatch for
+  incomparable ones).
+- The "'chill' vibe" disclaimer is printed only when the cafe query lists
+  something (previously whenever any BGC cafe existed).
+- Gift and cafe matches print definite first, then possible (previously
+  sheet order).
+- `SpotQuery` raises `TypeError` for a bare string `categories` or
+  `tags_any`. Blank `area`/`landmark` values and tag/category values that
+  normalize to empty are ignored; if none remain, that filter is off.

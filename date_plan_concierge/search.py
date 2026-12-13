@@ -33,6 +33,8 @@ class SpotQuery:
     popups_only: bool = False
 
     def __post_init__(self) -> None:
+        if isinstance(self.categories, str) or isinstance(self.tags_any, str):
+            raise TypeError("categories and tags_any must be collections, not str.")
         if self.budget is not None and not (self.basis and self.basis.strip()):
             raise ValueError("A budget requires a spend basis.")
 
@@ -54,20 +56,27 @@ class SearchResult:
     needs_check: tuple[Match, ...]
 
 
+def _normalized_values(values: Iterable[str] | None) -> set[str]:
+    """Normalize filter values, dropping any that are empty."""
+    return {value for value in map(normalize, values or ()) if value}
+
+
 def _passes_filters(spot: Spot, query: SpotQuery) -> bool:
+    categories = _normalized_values(query.categories)
+    tags = _normalized_values(query.tags_any)
+    area = (query.area or "").strip()
+    landmark = (query.landmark or "").strip()
     if not is_active(spot):
         return False
     if query.popups_only and not is_popup(spot):
         return False
-    if query.categories and normalize(spot.category) not in {
-        normalize(category) for category in query.categories
-    }:
+    if categories and normalize(spot.category) not in categories:
         return False
-    if query.area and not area_matches(spot, query.area):
+    if area and not area_matches(spot, area):
         return False
-    if query.landmark and not explicitly_at_landmark(spot, query.landmark):
+    if landmark and not explicitly_at_landmark(spot, landmark):
         return False
-    if query.tags_any and not has_any_tag(spot, query.tags_any):
+    if tags and not has_any_tag(spot, tags):
         return False
     if query.dates and is_popup(spot):
         if not any(date_range_covers(spot, day) for day in query.dates):

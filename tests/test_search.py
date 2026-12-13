@@ -41,6 +41,22 @@ class SearchTests(unittest.TestCase):
         query = SpotQuery(categories=frozenset(), tags_any=frozenset(), dates=())
         self.assertEqual([m.spot for m in search(spots, query).matches], spots)
 
+    def test_bare_string_collections_raise_type_error(self):
+        with self.assertRaises(TypeError):
+            SpotQuery(categories="Cafe")
+        with self.assertRaises(TypeError):
+            SpotQuery(tags_any="food")
+
+    def test_blank_filter_values_mean_no_filter(self):
+        spots = [make_spot(id="A", tags="food"), make_spot(id="B", category="Activity")]
+        for query in (
+            SpotQuery(area="  "),
+            SpotQuery(landmark=" "),
+            SpotQuery(tags_any=frozenset({"", "  "})),
+            SpotQuery(categories=frozenset({" "})),
+        ):
+            self.assertEqual([m.spot for m in search(spots, query).matches], spots)
+
     def test_budget_groups_definite_possible_and_needs_check(self):
         possible = make_spot(id="P", max_spend_php=Decimal("900"))
         definite = make_spot(id="D", max_spend_php=Decimal("400"))

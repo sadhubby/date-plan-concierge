@@ -1,7 +1,6 @@
 """Shared test builders."""
 
 from dataclasses import replace
-from datetime import date
 from decimal import Decimal
 
 from date_plan_concierge.models import Spot

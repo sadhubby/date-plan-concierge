@@ -54,12 +54,12 @@ def run_benchmarks(
     saturday, sunday = next_weekend(today)
     output_fn("1. Gift around PHP 800 near Rockwell this weekend; check pop-ups too.")
     gift_basis = _ask_basis(800, input_fn, output_fn)
-    other_gift_query = SpotQuery(
+    gift_query = SpotQuery(
         categories=frozenset({"Gift Shop"}),
         budget=Decimal("800"),
         basis=gift_basis,
     )
-    nearby_gifts = search(spots, replace(other_gift_query, landmark="Rockwell"))
+    nearby_gifts = search(spots, replace(gift_query, landmark="Rockwell"))
     for match in (*nearby_gifts.matches, *nearby_gifts.needs_check):
         assert match.price is not None
         _print_price_candidate(match.spot, match.price, output_fn)
@@ -88,7 +88,7 @@ def run_benchmarks(
             f"{saturday:%b} {saturday.day} to {sunday.day}, {sunday.year}."
         )
 
-    for match in search(spots, other_gift_query).matches:
+    for match in search(spots, gift_query).matches:
         spot = match.spot
         if not explicitly_at_landmark(spot, "Rockwell"):
             output_fn(
@@ -113,8 +113,7 @@ def run_benchmarks(
         _print_price_candidate(match.spot, match.price, output_fn)
     for match in cafes.needs_check:
         output_fn(
-            f"  Cannot compare {match.spot.name}: requested basis is {cafe_basis}, "
-            f"recorded basis is {match.spot.spend_basis or 'unknown'}."
+            f"  Cannot compare {match.spot.name}: {'; '.join(match.notes)}."
         )
     if not cafes.matches and not cafes.needs_check:
         output_fn("  No active BGC cafe is recorded below PHP 500 on this basis.")
@@ -139,4 +138,7 @@ def run_benchmarks(
                 f"{spot.schedule_notes or 'schedule not recorded'}."
             )
     else:
-        output_fn("  No active, date-confirmed Makati pop-up is recorded for today.")
+        output_fn(
+            "  No active, date-confirmed Makati pop-up tagged arts or crafts "
+            "is recorded for today."
+        )
