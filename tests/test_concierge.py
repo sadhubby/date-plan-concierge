@@ -27,6 +27,7 @@ from date_plan_concierge.repository import (
     load_spots as load_spots_from_database,
     replace_spots,
 )
+from tests.factories import make_spot
 
 
 class FakeRequest:
@@ -289,6 +290,51 @@ class ConciergeTests(unittest.TestCase):
         self.assertTrue(any("Possible: Common Room" in line for line in output))
         self.assertTrue(any("No confirmed Rockwell pop-up" in line for line in output))
         self.assertTrue(any("No active, date-confirmed Makati pop-up" in line for line in output))
+
+    def test_makati_popup_benchmark_requires_arts_or_crafts_tag(self) -> None:
+        dates = dict(is_temporary=True, start_date=date(2026, 11, 29), end_date=date(2026, 12, 1))
+        paper = make_spot(id="A", name="Paper Fair", area="Makati", tags="arts, workshops", **dates)
+        food = make_spot(id="B", name="Food Bazaar", area="Makati", tags="food", **dates)
+        output: list[str] = []
+        answers = iter(("1", "1"))
+        run_benchmarks([paper, food], date(2026, 11, 30), input_fn=lambda _: next(answers), output_fn=output.append)
+        self.assertTrue(any("Match: Paper Fair" in line for line in output))
+        self.assertFalse(any("Food Bazaar" in line for line in output))
+
+    def test_makati_popup_benchmark_empty_message_mentions_tags(self) -> None:
+        food = make_spot(name="Food Bazaar", area="Makati", tags="food", is_temporary=True,
+                         start_date=date(2026, 11, 30), end_date=date(2026, 11, 30))
+        output: list[str] = []
+        answers = iter(("1", "1"))
+        run_benchmarks([food], date(2026, 11, 30), input_fn=lambda _: next(answers), output_fn=output.append)
+        self.assertIn("  No active, date-confirmed Makati pop-up tagged arts or crafts is recorded for today.", output)
+        self.assertFalse(any("Food Bazaar" in line for line in output))
+
+    def test_unpriced_bgc_cafe_reports_price_not_recorded(self) -> None:
+        cafe = make_spot(name="Mystery Cafe", min_spend_php=None, max_spend_php=None)
+        output: list[str] = []
+        answers = iter(("1", "1"))
+        run_benchmarks([cafe], date(2026, 11, 30), input_fn=lambda _: next(answers), output_fn=output.append)
+        self.assertIn("  Cannot compare Mystery Cafe: price not recorded.", output)
+
+    def test_other_gift_options_exclude_rockwell_gift_shops(self) -> None:
+        rockwell = make_spot(id="R", name="Rockwell Gifts", category="Gift Shop", area="Makati",
+                             location_detail="Rockwell Center")
+        elsewhere = make_spot(id="E", name="Elsewhere Gifts", category="Gift Shop", area="BGC")
+        output: list[str] = []
+        answers = iter(("1", "1"))
+        run_benchmarks([rockwell, elsewhere], date(2026, 11, 30), input_fn=lambda _: next(answers), output_fn=output.append)
+        other = [line for line in output if "Other gift option" in line]
+        self.assertEqual(len(other), 1)
+        self.assertIn("Elsewhere Gifts", other[0])
+
+    def test_rockwell_gift_over_budget_reports_none_within_budget(self) -> None:
+        gift = make_spot(category="Gift Shop", area="Makati", location_detail="Rockwell Center",
+                         min_spend_php=Decimal("900"), max_spend_php=Decimal("1200"))
+        output: list[str] = []
+        answers = iter(("1", "1"))
+        run_benchmarks([gift], date(2026, 11, 30), input_fn=lambda _: next(answers), output_fn=output.append)
+        self.assertIn("  No active gift shop explicitly located at Rockwell is recorded within PHP 800 on this basis.", output)
 
 
 if __name__ == "__main__":

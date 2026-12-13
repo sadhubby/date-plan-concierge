@@ -1,7 +1,7 @@
 # Local Sync Prototype Architecture
 
 Status: In-Progress
-Last Updated: 2026-11-30
+Last Updated: 2026-12-13
 
 ## Overview
 
@@ -21,12 +21,13 @@ Telegram and AI integrations are not implemented yet.
 | `date_plan_concierge.google_sheets` | Read-only Sheets API adapter using Google Application Default Credentials |
 | `date_plan_concierge.repository` | Atomic SQLite snapshot writes and typed reads |
 | `date_plan_concierge.matching` | Pure matching, budget, date, and display helpers |
+| `date_plan_concierge.search` | `SpotQuery` and pure search returning grouped matches with reasons |
 | `date_plan_concierge.benchmarks` | The three fixed benchmark flows and user-facing results |
 | `date_plan_concierge.cli` | Sync, SQLite benchmark, and CSV benchmark commands |
 | `date_plan_concierge.__main__` | Enables `python -m date_plan_concierge` |
 
 The sync flow is API adapter → shared parser → repository. The benchmark flow
-is CLI → repository or CSV adapter → benchmark rules → matching helpers.
+is CLI → repository or CSV adapter → benchmark queries → search → matching helpers.
 Matching does not perform I/O, keeping the rules testable and reusable by a
 future Telegram interface.
 
