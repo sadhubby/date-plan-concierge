@@ -1,21 +1,13 @@
 """Run the project's three fixed benchmark requests against loaded listings."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
-from .matching import (
-    area_matches,
-    classify_price,
-    date_range_covers,
-    explicitly_at_landmark,
-    format_price,
-    is_active,
-    is_popup,
-    next_weekend,
-    normalize,
-)
+from .matching import explicitly_at_landmark, format_price, next_weekend
 from .models import PriceClassification, Spot
+from .search import SpotQuery, search
 
 _BASIS_CHOICES = {
     "1": "per item",
@@ -62,30 +54,30 @@ def run_benchmarks(
     saturday, sunday = next_weekend(today)
     output_fn("1. Gift around PHP 800 near Rockwell this weekend; check pop-ups too.")
     gift_basis = _ask_basis(800, input_fn, output_fn)
-    nearby_gifts = [
-        spot
-        for spot in spots
-        if is_active(spot)
-        and normalize(spot.category) == "giftshop"
-        and explicitly_at_landmark(spot, "Rockwell")
-    ]
-    for spot in nearby_gifts:
-        result = classify_price(spot, Decimal("800"), gift_basis)
-        if result in {"definite", "possible", "incomparable", "unknown"}:
-            _print_price_candidate(spot, result, output_fn)
-    if not nearby_gifts:
-        output_fn("  No active gift shop explicitly located at Rockwell is recorded.")
+    other_gift_query = SpotQuery(
+        categories=frozenset({"Gift Shop"}),
+        budget=Decimal("800"),
+        basis=gift_basis,
+    )
+    nearby_gifts = search(spots, replace(other_gift_query, landmark="Rockwell"))
+    for match in (*nearby_gifts.matches, *nearby_gifts.needs_check):
+        assert match.price is not None
+        _print_price_candidate(match.spot, match.price, output_fn)
+    if not nearby_gifts.matches and not nearby_gifts.needs_check:
+        output_fn(
+            "  No active gift shop explicitly located at Rockwell is recorded "
+            "within PHP 800 on this basis."
+        )
 
-    weekend_popups = [
-        spot
-        for spot in spots
-        if is_active(spot)
-        and is_popup(spot)
-        and explicitly_at_landmark(spot, "Rockwell")
-        and any(date_range_covers(spot, day) for day in (saturday, sunday))
-    ]
-    if weekend_popups:
-        for spot in weekend_popups:
+    weekend_popups = search(
+        spots,
+        SpotQuery(
+            popups_only=True, landmark="Rockwell", dates=(saturday, sunday)
+        ),
+    )
+    if weekend_popups.matches:
+        for match in weekend_popups.matches:
+            spot = match.spot
             output_fn(
                 f"  Pop-up: {spot.name} — "
                 f"{spot.schedule_notes or 'schedule not recorded'}"
@@ -96,15 +88,9 @@ def run_benchmarks(
             f"{saturday:%b} {saturday.day} to {sunday.day}, {sunday.year}."
         )
 
-    other_gifts = [
-        spot
-        for spot in spots
-        if is_active(spot)
-        and normalize(spot.category) == "giftshop"
-        and not explicitly_at_landmark(spot, "Rockwell")
-    ]
-    for spot in other_gifts:
-        if classify_price(spot, Decimal("800"), gift_basis) in {"definite", "possible"}:
+    for match in search(spots, other_gift_query).matches:
+        spot = match.spot
+        if not explicitly_at_landmark(spot, "Rockwell"):
             output_fn(
                 f"  Other gift option, not confirmed near Rockwell: {spot.name} "
                 f"({spot.location_detail or spot.area}); distance is unverified."
@@ -112,46 +98,42 @@ def run_benchmarks(
 
     output_fn("2. Chill coffee date in BGC under PHP 500.")
     cafe_basis = _ask_basis(500, input_fn, output_fn)
-    bgc_cafes = [
-        spot
-        for spot in spots
-        if is_active(spot)
-        and normalize(spot.category) == "cafe"
-        and area_matches(spot, "BGC")
-    ]
-    matches = []
-    incomparable = []
-    for spot in bgc_cafes:
-        result = classify_price(
-            spot, Decimal("500"), cafe_basis, inclusive=False
-        )
-        if result in {"definite", "possible"}:
-            matches.append((spot, result))
-        elif result in {"incomparable", "unknown"}:
-            incomparable.append((spot, result))
-    for spot, result in matches:
-        _print_price_candidate(spot, result, output_fn)
-    for spot, _ in incomparable:
+    cafes = search(
+        spots,
+        SpotQuery(
+            categories=frozenset({"Cafe"}),
+            area="BGC",
+            budget=Decimal("500"),
+            basis=cafe_basis,
+            budget_inclusive=False,
+        ),
+    )
+    for match in cafes.matches:
+        assert match.price is not None
+        _print_price_candidate(match.spot, match.price, output_fn)
+    for match in cafes.needs_check:
         output_fn(
-            f"  Cannot compare {spot.name}: requested basis is {cafe_basis}, "
-            f"recorded basis is {spot.spend_basis or 'unknown'}."
+            f"  Cannot compare {match.spot.name}: requested basis is {cafe_basis}, "
+            f"recorded basis is {match.spot.spend_basis or 'unknown'}."
         )
-    if not matches and not incomparable:
+    if not cafes.matches and not cafes.needs_check:
         output_fn("  No active BGC cafe is recorded below PHP 500 on this basis.")
-    if bgc_cafes:
+    else:
         output_fn("  The sheet does not explicitly confirm a 'chill' vibe.")
 
     output_fn("3. Art or craft pop-ups in Makati today.")
-    makati_popups = [
-        spot
-        for spot in spots
-        if is_active(spot)
-        and is_popup(spot)
-        and area_matches(spot, "Makati")
-        and date_range_covers(spot, today)
-    ]
-    if makati_popups:
-        for spot in makati_popups:
+    makati_popups = search(
+        spots,
+        SpotQuery(
+            popups_only=True,
+            area="Makati",
+            dates=(today,),
+            tags_any=frozenset({"arts", "crafts"}),
+        ),
+    )
+    if makati_popups.matches:
+        for match in makati_popups.matches:
+            spot = match.spot
             output_fn(
                 f"  Match: {spot.name} — {spot.location_detail or spot.area}; "
                 f"{spot.schedule_notes or 'schedule not recorded'}."

@@ -1,6 +1,6 @@
 # Spot Query Layer
 
-Status: Draft
+Status: Complete
 Last Updated: 2026-12-13
 
 ## Overview
@@ -94,3 +94,10 @@ existing benchmark test still passes):
 ## Left to the builder
 
 Exact note wording, helper names, and test layout.
+
+## Implementation notes
+
+- The Rockwell gift benchmark now reports "No active gift shop explicitly
+  located at Rockwell is recorded within PHP 800 on this basis." when no
+  Rockwell gift shop is within budget (previously it only said none was
+  recorded at all).
