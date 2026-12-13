@@ -85,8 +85,11 @@ class RateLimits:
         today = self._today_fn()
         if today != self._day:
             self._day, self._day_count = today, 0
-        chat = self._chats.setdefault(chat_id, deque())
-        _trim(chat, now, _HOUR)
+        for stale_id in list(self._chats):
+            _trim(self._chats[stale_id], now, _HOUR)
+            if not self._chats[stale_id]:
+                del self._chats[stale_id]
+        chat = self._chats.get(chat_id, deque())
         _trim(self._minute, now, _MINUTE)
         if (
             len(chat) >= self._per_chat
@@ -95,6 +98,11 @@ class RateLimits:
         ):
             return False
         chat.append(now)
+        self._chats[chat_id] = chat
         self._minute.append(now)
         self._day_count += 1
         return True
+
+    def __len__(self) -> int:
+        """Number of chats currently tracked (those with an attempt in the window)."""
+        return len(self._chats)

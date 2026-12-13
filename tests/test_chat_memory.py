@@ -55,8 +55,24 @@ class RateLimitsTests(unittest.TestCase):
         self.assertTrue(limits.try_acquire(1))
         self.assertFalse(limits.try_acquire(1))
         self.assertTrue(limits.try_acquire(2))
+        clock.now = 3599
+        self.assertFalse(limits.try_acquire(1))
         clock.now = 3600
         self.assertTrue(limits.try_acquire(1))
+
+    def test_stale_and_refused_chats_are_not_tracked(self) -> None:
+        clock = Clock()
+        limits = RateLimits(per_minute=100, per_day=100, clock=clock)
+        for chat_id in (1, 2, 3):
+            limits.try_acquire(chat_id)
+        self.assertEqual(len(limits), 3)
+        clock.now = 3600
+        limits.try_acquire(4)
+        self.assertEqual(len(limits), 1)
+        refusing = RateLimits(per_minute=1, clock=Clock())
+        refusing.try_acquire(1)
+        self.assertFalse(refusing.try_acquire(2))
+        self.assertEqual(len(refusing), 1)
 
     def test_global_per_minute_limit(self) -> None:
         clock = Clock()
