@@ -1,6 +1,7 @@
 """Pure matching and date helpers for deterministic benchmark checks."""
 
 import re
+from collections.abc import Iterable
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -85,3 +86,15 @@ def format_price(spot: Spot) -> str:
     low = "?" if spot.min_spend_php is None else f"{spot.min_spend_php:,.0f}"
     high = "?" if spot.max_spend_php is None else f"{spot.max_spend_php:,.0f}"
     return f"PHP {low}-{high} {spot.spend_basis}"
+
+
+def spot_tags(spot: Spot) -> frozenset[str]:
+    """Return the listing's comma-separated tags, normalized, without empties."""
+    return frozenset(
+        tag for tag in (normalize(part) for part in spot.tags.split(",")) if tag
+    )
+
+
+def has_any_tag(spot: Spot, tags: Iterable[str]) -> bool:
+    """Return whether any requested tag equals one of the listing's whole tags."""
+    return not spot_tags(spot).isdisjoint(normalize(tag) for tag in tags)
