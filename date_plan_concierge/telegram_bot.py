@@ -12,7 +12,7 @@ from datetime import date
 from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.error import BadRequest
+from telegram.error import BadRequest, InvalidToken, TelegramError
 from telegram.ext import (
     Application,
     ApplicationBuilder,
@@ -48,10 +48,11 @@ def load_screen(
 ) -> Screen:
     """Build a screen from the snapshot, or an unavailable notice if unreadable."""
     try:
-        return build(load_spots())
+        spots = load_spots()
     except (OSError, sqlite3.Error, ValueError):
         logger.exception("Could not load the spot snapshot")
         return Screen(UNAVAILABLE_TEXT, ())
+    return build(spots)
 
 
 def to_markup(screen: Screen) -> InlineKeyboardMarkup | None:
@@ -94,7 +95,10 @@ class BotHandlers:
     async def tap(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle a button tap by editing the message in place."""
         query = update.callback_query
-        await query.answer()
+        try:
+            await query.answer()
+        except BadRequest as error:
+            logger.warning("Could not answer a button tap: %s", error)
         data = query.data
         screen = self._screen(lambda spots, today: handle_tap(data, spots, today))
         try:
@@ -112,13 +116,30 @@ async def _log_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None
     logger.error("Unhandled error while processing an update", exc_info=context.error)
 
 
-def configure_logging() -> None:
-    """Log at INFO, but keep httpx quiet: its INFO lines include the token."""
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
+class _RedactingFormatter(logging.Formatter):
+    """Formatter that removes the bot token from the formatted text."""
+
+    def __init__(self, token: str) -> None:
+        super().__init__(_LOG_FORMAT)
+        self._token = token
+
+    def format(self, record: logging.LogRecord) -> str:
+        return super().format(record).replace(self._token, "[redacted]")
+
+
+def configure_logging(token: str) -> None:
+    """Log at INFO, keeping the token out of every line, tracebacks included.
+
+    httpx stays at WARNING because its INFO lines include the token, and the
+    root handlers redact it from anything else that mentions it.
+    """
+    logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT)
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    for handler in logging.getLogger().handlers:
+        handler.setFormatter(_RedactingFormatter(token))
 
 
 def build_application(
@@ -127,15 +148,35 @@ def build_application(
     """Build the bot application without contacting Telegram."""
     handlers = BotHandlers(spot_loader(database), today_fn)
     app = ApplicationBuilder().token(token).build()
-    app.add_handler(CommandHandler(["start", "find"], handlers.start))
-    app.add_handler(CommandHandler("help", handlers.help))
+    # Edited messages have no ``update.message``; only new messages get replies.
+    new_message = filters.UpdateType.MESSAGE
+    app.add_handler(
+        CommandHandler(["start", "find"], handlers.start, filters=new_message)
+    )
+    app.add_handler(CommandHandler("help", handlers.help, filters=new_message))
     app.add_handler(CallbackQueryHandler(handlers.tap))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handlers.text))
+    app.add_handler(
+        MessageHandler(filters.TEXT & ~filters.COMMAND & new_message, handlers.text)
+    )
     app.add_error_handler(_log_error)
     return app
 
 
 def run(token: str, database: Path, today_fn: Callable[[], date]) -> None:
-    """Configure logging and poll Telegram until interrupted."""
-    configure_logging()
-    build_application(token, database, today_fn).run_polling()
+    """Configure logging and poll Telegram until interrupted.
+
+    Startup failures become a ``RuntimeError`` whose message never includes
+    the token or Telegram's error text.
+    """
+    configure_logging(token)
+    app = build_application(token, database, today_fn)
+    try:
+        app.run_polling()
+    except InvalidToken:
+        raise RuntimeError(
+            "Telegram rejected TELEGRAM_BOT_TOKEN; check the token from @BotFather."
+        ) from None
+    except TelegramError as error:
+        raise RuntimeError(
+            f"Could not start the Telegram bot: {type(error).__name__}"
+        ) from None

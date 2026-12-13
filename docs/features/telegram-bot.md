@@ -79,8 +79,11 @@ Bot: <results>
 
 - **Category step:** one button per distinct category among active spots,
   in first-seen sheet order, then `Anything`. `Pop-ups` appears only when
-  at least one active spot is a pop-up (`matching.is_popup`); choosing it
-  sets `popups_only=True` and adds the When step. The sheet's own pop-up
+  a pop-up (`matching.is_popup`) runs today or this weekend, i.e. when
+  `search()` with `popups_only=True` and `dates=(today, *next_weekend(today))`
+  returns a match, so expired and undated pop-ups never lead to an empty
+  When step. Choosing it sets `popups_only=True` and adds the When step.
+  The sheet's own pop-up
   category (`Market/Pop-up`, matched with `normalize()`) gets no button of
   its own, since `Pop-ups` covers it. *(Claude's call.)*
 - **Pop-ups in other searches** *(Claude's call)*: every non-Pop-ups
@@ -90,7 +93,10 @@ Bot: <results>
   undated events never show outside the Pop-ups flow, and no change to
   `search.py` is needed.
 - **When step:** `Today` = today in Asia/Manila; `This weekend` =
-  `matching.next_weekend(today)`. Maps to `SpotQuery.dates`.
+  `matching.next_weekend(today)`. Maps to `SpotQuery.dates`. Only options
+  with a running pop-up are shown, in that order (`Today` if a pop-up
+  covers today, `This weekend` if one covers the weekend); a tap on an
+  option no longer shown restarts the flow.
 - **Where step:** one button per distinct area among the spots the chosen
   category (and When, for pop-ups) would return, so no area leads to an
   empty list before the budget step, then `Anywhere`.
@@ -146,6 +152,36 @@ Bot: <results>
 - **Docs:** README and `docs/guides/run-local-prototype.md` gain a
   "Run the Telegram bot" section; `docs/architecture/local-prototype.md`
   gains the new modules and flow.
+
+## Implementation notes
+
+- **Token redaction and clean startup errors:** `configure_logging(token)`
+  sets up INFO logging, keeps `httpx` at WARNING, and installs a formatter
+  on the root handlers that replaces the token with `[redacted]` in the
+  fully formatted text, tracebacks included (PTB's own `telegram.ext`
+  error records quote the token when Telegram rejects it). `run()` turns
+  `InvalidToken` into `RuntimeError("Telegram rejected TELEGRAM_BOT_TOKEN;
+  check the token from @BotFather.")` and any other startup
+  `TelegramError` into `RuntimeError("Could not start the Telegram bot:
+  <error type>")`, both raised `from None` and without Telegram's message
+  text, so `cli.main` prints `Error: …` and exits 2 with no traceback.
+- **Pop-ups only when one is running:** the `Pop-ups` button and the When
+  options are driven by `search()` for today and this weekend (see the
+  Category and When step bullets). The decoder accepts exactly the
+  options displayed.
+- **Character budget:** besides the 10-spot cap, `format_results` stops
+  adding spot blocks once the next block would take the text past 3,800
+  characters. Every spot left out is counted in its group in the
+  "…and N more that fit / M more that need a price check" line, so a
+  results message stays under Telegram's 4,096-character limit even
+  with long map links.
+- **Edited messages ignored:** the `/start`, `/find` and `/help` command
+  handlers use `filters.UpdateType.MESSAGE`, and the text fallback adds
+  `& filters.UpdateType.MESSAGE`, because an edited message has no
+  `update.message` to reply to.
+- **No repeated price note:** when a needs-check note equals
+  `format_price(spot)` (the unpriced case), it is not repeated as a
+  suffix: "Check price: Den (BGC) — price not recorded".
 
 ## Left to the builder
 

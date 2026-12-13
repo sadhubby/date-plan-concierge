@@ -5,7 +5,7 @@ keeps no per-user state. Callback data is ``"1"`` (the encoding version)
 followed by one ``.``-separated token per answered step:
 
 - category: ``a`` (Anything), ``p`` (Pop-ups) or a category digest
-- when (Pop-ups only): ``t`` (today) or ``w`` (this weekend)
+- when (Pop-ups only): ``t`` (today) or ``w`` (this weekend), whichever has pop-ups
 - where: ``a`` (Anywhere) or an area digest
 - budget: ``n`` (No limit), ``p`` (per person), ``i`` (per item), ``g`` (per group)
 - amount (when a basis was chosen): ``300``, ``500``, ``1000`` or ``2000``
@@ -23,7 +23,7 @@ from datetime import date
 from decimal import Decimal
 
 from .bot_text import STALE_TEXT, WELCOME_TEXT, format_results
-from .matching import is_active, is_popup, next_weekend, normalize
+from .matching import next_weekend, normalize
 from .models import Spot
 from .search import SpotQuery, search
 
@@ -33,6 +33,7 @@ NEW_SEARCH = f"{_VERSION}{_SEP}new"
 
 _ANY = "a"
 _POPUPS = "p"
+_WHEN_BUTTONS = (("Today", "today"), ("This weekend", "weekend"))
 _WHEN_TOKENS = {"today": "t", "weekend": "w"}
 _BASIS_BUTTONS = (
     ("Per person", "per person"),
@@ -118,8 +119,19 @@ def _category_options(spots: Sequence[Spot], today: date) -> list[str]:
     ]
 
 
-def _offers_popups(spots: Sequence[Spot]) -> bool:
-    return any(is_active(spot) and is_popup(spot) for spot in spots)
+def _offers_popups(spots: Sequence[Spot], today: date) -> bool:
+    """Whether a pop-up runs today or this weekend."""
+    query = SpotQuery(popups_only=True, dates=(today, *next_weekend(today)))
+    return bool(search(spots, query).matches)
+
+
+def _when_options(spots: Sequence[Spot], today: date) -> list[str]:
+    """The ``when`` values, in button order, that have a pop-up running."""
+    return [
+        when
+        for _, when in _WHEN_BUTTONS
+        if search(spots, build_query(Choices(popups=True, when=when), today)).matches
+    ]
 
 
 def _area_options(spots: Sequence[Spot], choices: Choices, today: date) -> list[str]:
@@ -173,7 +185,7 @@ def _decode(
             return None
         step = steps[answered]
         if step == "category":
-            if token == _POPUPS and _offers_popups(spots):
+            if token == _POPUPS and _offers_popups(spots, today):
                 choices = replace(choices, popups=True)
             elif token != _ANY:
                 found = _find(_category_options(spots, today), token)
@@ -182,7 +194,7 @@ def _decode(
                 choices = replace(choices, category=found)
         elif step == "when":
             when = {v: k for k, v in _WHEN_TOKENS.items()}.get(token)
-            if when is None:
+            if when not in _when_options(spots, today):
                 return None
             choices = replace(choices, when=when)
         elif step == "where":
@@ -227,7 +239,7 @@ def start_screen(spots: Sequence[Spot], today: date) -> Screen:
         _option(category, Choices(category=category), 1)
         for category in _category_options(spots, today)
     ]
-    if _offers_popups(spots):
+    if _offers_popups(spots, today):
         buttons.append(_option("Pop-ups", Choices(popups=True), 1))
     buttons.append(_option("Anything", Choices(), 1))
     return Screen(WELCOME_TEXT, _rows(buttons))
@@ -243,9 +255,11 @@ def _screen(
         return Screen(format_results(result), ((Button("New search", NEW_SEARCH),),))
     step, after = steps[answered], answered + 1
     if step == "when":
+        options = _when_options(spots, today)
         buttons = [
-            _option("Today", replace(choices, when="today"), after),
-            _option("This weekend", replace(choices, when="weekend"), after),
+            _option(label, replace(choices, when=when), after)
+            for label, when in _WHEN_BUTTONS
+            if when in options
         ]
         return Screen("When?", _rows(buttons))
     if step == "where":

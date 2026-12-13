@@ -1,3 +1,4 @@
+import re
 import unittest
 from decimal import Decimal
 
@@ -40,7 +41,7 @@ class FormatResultsTests(unittest.TestCase):
         self.assertEqual(
             format_results(result),
             "Might fit: Brew Lab (BGC) — PHP 100-700 per item (price range crosses budget)\n\n"
-            "Check price: Den (BGC) — price not recorded (price not recorded)",
+            "Check price: Den (BGC) — price not recorded",
         )
 
     def test_blank_area_location_and_link_are_omitted(self):
@@ -84,6 +85,36 @@ class FormatResultsTests(unittest.TestCase):
                 "\n\n…and 3 more that need a price check. Narrow your search to see them."
             )
         )
+
+    def test_long_links_are_cut_to_fit_one_message(self):
+        link = "https://maps.example/" + "x" * 579
+        self.assertEqual(len(link), 600)
+        fits = tuple(
+            match(make_spot(id=f"M{i}", name=f"Fit {i}", address_or_map_link=link))
+            for i in range(7)
+        )
+        checks = tuple(
+            match(
+                make_spot(id=f"C{i}", name=f"Check {i}", address_or_map_link=link),
+                "unknown",
+                ("price not recorded",),
+            )
+            for i in range(3)
+        )
+        text = format_results(SearchResult(fits, checks))
+        self.assertLessEqual(len(text), 4096)
+        cut = re.search(
+            r"\n\n…and (?:(\d+) more that fit)?(?: and )?"
+            r"(?:(\d+) more that need a price check)?\. "
+            r"Narrow your search to see them\.$",
+            text,
+        )
+        self.assertIsNotNone(cut)
+        shown_fits = sum(f"Fit {i} (BGC)" in text for i in range(7))
+        shown_checks = sum(f"Check {i} (BGC)" in text for i in range(3))
+        self.assertLess(shown_fits + shown_checks, 10)
+        self.assertEqual(shown_fits + int(cut.group(1) or 0), 7)
+        self.assertEqual(shown_checks + int(cut.group(2) or 0), 3)
 
     def test_help_and_fallback_point_to_find(self):
         self.assertIn("/find", HELP_TEXT)

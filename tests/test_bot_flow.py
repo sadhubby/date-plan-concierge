@@ -43,6 +43,28 @@ def tap(screen, label, spots, today=TODAY):
     return handle_tap(button(screen, label).data, spots, today)
 
 
+def stale(spots, today=TODAY):
+    return Screen(STALE_TEXT + "\n\n" + WELCOME_TEXT, start_screen(spots, today).buttons)
+
+
+today_fair = make_spot(
+    id="P1",
+    name="Paper Fair",
+    category="Market/Pop-up",
+    area="Makati",
+    start_date=TODAY,
+    end_date=TODAY,
+)
+weekend_market = make_spot(
+    id="P2",
+    name="Night Market",
+    category="Market/Pop-up",
+    area="Manila",
+    start_date=SAT,
+    end_date=SUN,
+)
+
+
 class BotFlowTests(unittest.TestCase):
     def test_start_screen_lists_categories_in_sheet_order_then_anything(self):
         screen = start_screen(SPOTS, TODAY)
@@ -139,6 +161,24 @@ class BotFlowTests(unittest.TestCase):
         self.assertIn("Night Market", results.text)
         self.assertNotIn("Paper Fair", results.text)
 
+    def test_popups_button_hidden_without_a_current_popup(self):
+        expired = make_spot(
+            id="P5",
+            category="Market/Pop-up",
+            start_date=date(2026, 11, 1),
+            end_date=date(2026, 11, 2),
+        )
+        undated = make_spot(id="P6", category="Workshop", is_temporary=True)
+        self.assertNotIn("Pop-ups", labels(start_screen(SPOTS + [expired, undated], TODAY)))
+
+    def test_when_step_offers_only_dates_with_popups(self):
+        spots = SPOTS + [weekend_market]
+        when = tap(start_screen(spots, TODAY), "Pop-ups", spots)
+        self.assertEqual((when.text, labels(when)), ("When?", ["This weekend"]))
+        both = SPOTS + [today_fair, weekend_market]
+        today_data = button(tap(start_screen(both, TODAY), "Pop-ups", both), "Today").data
+        self.assertEqual(handle_tap(today_data, spots, TODAY), stale(spots))
+
     def test_build_query_passes_today_outside_popups(self):
         self.assertEqual(build_query(Choices(), TODAY), SpotQuery(dates=(TODAY,)))
         self.assertEqual(
@@ -197,6 +237,31 @@ class BotFlowTests(unittest.TestCase):
                 start_screen([food_mak], TODAY).buttons,
             ),
         )
+
+    def test_area_no_longer_in_snapshot_restarts(self):
+        where = tap(start_screen(SPOTS, TODAY), "Cafe", SPOTS)
+        spots = [food_mak, cafe_mak]
+        self.assertEqual(handle_tap(button(where, "BGC").data, spots, TODAY), stale(spots))
+
+    def test_popups_token_without_popups_restarts(self):
+        spots = SPOTS + [today_fair]
+        data = button(start_screen(spots, TODAY), "Pop-ups").data
+        self.assertEqual(handle_tap(data, SPOTS, TODAY), stale(SPOTS))
+
+    def test_amount_after_no_limit_restarts(self):
+        budget = tap(tap(start_screen(SPOTS, TODAY), "Cafe", SPOTS), "Anywhere", SPOTS)
+        data = button(budget, "No limit").data + ".500"
+        self.assertEqual(handle_tap(data, SPOTS, TODAY), stale(SPOTS))
+
+    def test_wrong_version_restarts(self):
+        data = button(start_screen(SPOTS, TODAY), "Cafe").data
+        self.assertTrue(data.startswith("1."))
+        self.assertEqual(handle_tap("2" + data[1:], SPOTS, TODAY), stale(SPOTS))
+
+    def test_extra_token_after_complete_search_restarts(self):
+        budget = tap(tap(start_screen(SPOTS, TODAY), "Cafe", SPOTS), "Anywhere", SPOTS)
+        data = button(tap(budget, "Per item", SPOTS), "Up to 500").data + ".a"
+        self.assertEqual(handle_tap(data, SPOTS, TODAY), stale(SPOTS))
 
     def test_malformed_data_restarts(self):
         cafe_data = button(start_screen(SPOTS, TODAY), "Cafe").data
