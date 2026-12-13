@@ -153,7 +153,12 @@ def _run_chat_repl(database: Path) -> None:
                 print(UNAVAILABLE_TEXT)
                 print()
                 continue
-            screen = runner.run(service.reply(0, line, spots, _today_in_manila()))
+            try:
+                screen = runner.run(
+                    service.reply(0, line, spots, _today_in_manila())
+                )
+            except KeyboardInterrupt:
+                return
             print(screen.text)
             print()
 

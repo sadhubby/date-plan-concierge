@@ -189,8 +189,12 @@ def build_application(
     )
     app.add_handler(CommandHandler("help", handlers.help, filters=new_message))
     app.add_handler(CallbackQueryHandler(handlers.tap))
+    # Typed replies wait on Gemini, so they must not hold up buttons and
+    # commands; ChatService serialises messages within one chat.
     app.add_handler(
-        MessageHandler(filters.TEXT & ~filters.COMMAND & new_message, handlers.text)
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND & new_message, handlers.text, block=False
+        )
     )
     app.add_error_handler(_log_error)
     return app

@@ -27,7 +27,7 @@ cannot be filled in wrong.
   the snapshot, so adding a sheet row adds a button without a code change.
 - **Goal:** the bot runs as one long-lived process
   (`python -m date_plan_concierge bot`) on any machine that stays online.
-- **Non-goal:** free-text requests, AI, and tag filtering (step 3).
+- **Non-goal:** free-text requests, AI, and tag filtering (step 3; superseded for typed messages by ai-chat.md).
 - **Non-goal:** user accounts, saved searches, history between searches,
   group-chat behavior beyond what works by default.
 - **Non-goal:** choosing a host, running the bot as a service, or
@@ -39,7 +39,7 @@ cannot be filled in wrong.
 - **Anti-goal:** the bot crashing or going silent on an old, repeated or
   unexpected button tap.
 - **Anti-goal:** the bot token or user data leaking: the token never enters
-  the repository or logs, and the bot stores nothing about who messaged it.
+  the repository or logs, and the bot stores nothing about who messaged it (superseded for typed messages by ai-chat.md).
 
 ## Approaches considered
 
@@ -105,7 +105,7 @@ Bot: <results>
   Amounts are inclusive ("up to"): `budget_inclusive=True`.
 - `/help` explains the bot in two or three lines and offers `/find`.
 - Any text message that is not a command gets a short reply pointing to
-  `/find` (no free-text understanding yet).
+  `/find` (no free-text understanding yet; superseded for typed messages by ai-chat.md).
 
 ## Results
 

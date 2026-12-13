@@ -203,7 +203,7 @@ class ChatLogicTurnTests(unittest.TestCase):
     def test_dates(self):
         weekend = apply_reading(None, read(when="weekend", popups=True), OPTIONS, TODAY)
         self.assertEqual(weekend.state.search, ChatSearch(popups=True, dates=(SAT, SUN)))
-        self.assertEqual(apply_reading(weekend.state, read(when="today"), OPTIONS, TODAY).state.search.dates, (TODAY,))
+        self.assertEqual(apply_reading(weekend.state, read(when="today"), OPTIONS, TODAY).state.search.dates, None)
         for day in (TODAY + timedelta(days=61), TODAY - timedelta(days=1)):
             with self.subTest(day=day):
                 turn = apply_reading(None, read(when="date", on_date=day), OPTIONS, TODAY)
@@ -261,6 +261,22 @@ class ChatLogicTurnTests(unittest.TestCase):
         text = render_turn(turn, spots, TODAY, first=True).text
         self.assertIn("more that fit", text)
         self.assertLessEqual(len(text), 4096)
+
+    def test_parse_reading_rejects_huge_amounts(self):
+        for value in (10_000_001, "1e5000", "10000000.5"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                parse_reading({"intent": "search", "amount": value})
+        self.assertEqual(parse_reading({"intent": "search", "amount": 10_000_000}).amount, Decimal(10_000_000))
+
+    def test_render_with_largest_amount_fits_telegram_limit(self):
+        spots = [make_spot(id=f"S{i}", name=f"Spot {i}", category="Cafe", area="BGC") for i in range(5)]
+        search = ChatSearch(category="Cafe", budget=Decimal(10_000_000), basis="per person")
+        turn = Turn(ChatState(search), "results", ("x" * 3000,))
+        text = render_turn(turn, spots, TODAY, first=True).text
+        self.assertLessEqual(len(text), 4096)
+
+    def test_system_instruction_maps_for_two_to_per_group(self):
+        self.assertIn('"for two" or "for both of us" means "per group"', SYSTEM_INSTRUCTION)
 
     def test_parse_reading_bounds_string_and_tag_lengths(self):
         with self.assertRaises(ValueError):

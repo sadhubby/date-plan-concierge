@@ -1,5 +1,6 @@
 """Answers one typed message: rate limit, read it, update memory, render."""
 
+import asyncio
 import logging
 from collections.abc import Callable, Sequence
 from datetime import date
@@ -29,12 +30,30 @@ class ChatService:
         self._reader = reader
         self._memory = memory
         self._limits = limits
+        # chat_id -> [lock, users]; an entry exists only while someone holds
+        # or waits for the lock, so the dict stays bounded.
+        self._locks: dict[int, list] = {}
 
     async def reply(
         self, chat_id: int, message: str, spots: Sequence[Spot], today: date
     ) -> Screen:
         if not self._limits.try_acquire(chat_id):
             return Screen(BUSY_TEXT, ())
+        # The limit check is above the lock so a refusal never waits behind a
+        # slow Gemini call. Queued messages already hold their slot.
+        entry = self._locks.setdefault(chat_id, [asyncio.Lock(), 0])
+        entry[1] += 1
+        try:
+            async with entry[0]:
+                return await self._reply_locked(chat_id, message, spots, today)
+        finally:
+            entry[1] -= 1
+            if entry[1] == 0 and self._locks.get(chat_id) is entry:
+                del self._locks[chat_id]
+
+    async def _reply_locked(
+        self, chat_id: int, message: str, spots: Sequence[Spot], today: date
+    ) -> Screen:
         state = self._memory.get(chat_id)
         options = sheet_options(spots)
         try:

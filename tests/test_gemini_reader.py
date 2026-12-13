@@ -47,6 +47,16 @@ class GeminiReaderTests(unittest.IsolatedAsyncioTestCase):
                     await reader.read("PROMPT")
                 self.assertNotIn("AIzaSECRET", str(caught.exception))
 
+    async def test_reason_includes_http_status_but_not_message(self):
+        class ApiError(Exception):
+            code = 429
+
+        client, _ = fake_client(side_effect=ApiError("quota for key AIzaSECRET"))
+        with self.assertRaises(ReaderUnavailable) as caught:
+            await GeminiReader("KEY", "m", client=client).read("PROMPT")
+        self.assertEqual(str(caught.exception), "ApiError 429")
+        self.assertNotIn("AIzaSECRET", str(caught.exception))
+
     def test_builds_real_client_with_key(self):
         with patch("date_plan_concierge.gemini_reader.genai.Client") as client_class:
             GeminiReader("KEY", "m")

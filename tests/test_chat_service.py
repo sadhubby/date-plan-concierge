@@ -1,3 +1,4 @@
+import asyncio
 import json
 import unittest
 from datetime import date
@@ -96,6 +97,47 @@ class ChatServiceTests(unittest.IsolatedAsyncioTestCase):
             reply = await service.reply(1, "hi", SPOTS, TODAY)
         self.assertEqual(reply, Screen(AI_DOWN_TEXT, ()))
         self.assertIsNone(self.memory.get(1))
+
+    async def test_same_chat_messages_apply_in_order_and_lock_is_released(self):
+        gate = asyncio.Event()
+        started = asyncio.Event()
+
+        class GatedReader:
+            def __init__(self):
+                self.prompts = []
+
+            async def read(self, prompt):
+                self.prompts.append(prompt)
+                if len(self.prompts) == 1:
+                    started.set()
+                    await gate.wait()
+                    return {"intent": "search", "category": "Cafe"}
+                return {"intent": "search", "area": "BGC"}
+
+        self.reader = GatedReader()
+        self.memory = ChatMemory(clock=lambda: 0.0)
+        service = ChatService(
+            self.reader, self.memory, RateLimits(clock=lambda: 0.0, today_fn=lambda: TODAY)
+        )
+        first = asyncio.create_task(service.reply(1, "cafe", SPOTS, TODAY))
+        await started.wait()
+        second = asyncio.create_task(service.reply(1, "bgc", SPOTS, TODAY))
+        await asyncio.sleep(0)
+        self.assertEqual(len(self.reader.prompts), 1)
+        self.assertEqual(len(service._locks), 1)
+        gate.set()
+        one, two = await asyncio.gather(first, second)
+        self.assertIn(NOTICE_TEXT, one.text)
+        self.assertNotIn(NOTICE_TEXT, two.text)
+        self.assertIn('"category": "Cafe"', self.reader.prompts[1])
+        state = self.memory.get(1)
+        self.assertEqual((state.search.category, state.search.area), ("Cafe", "BGC"))
+        self.assertEqual(service._locks, {})
+
+    async def test_lock_is_released_when_reader_fails(self):
+        service = self.make(ReaderUnavailable("x"))
+        await service.reply(1, "hi", SPOTS, TODAY)
+        self.assertEqual(service._locks, {})
 
     async def test_limits_reply_busy_without_calling_reader(self):
         service = self.make({"intent": "other"}, per_chat_per_hour=1)

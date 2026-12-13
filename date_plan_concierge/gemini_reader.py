@@ -46,7 +46,11 @@ class GeminiReader:
             data = json.loads(response.text)
         except Exception as exc:
             # Never include the error text: it could carry the API key.
-            raise ReaderUnavailable(type(exc).__name__) from None
+            reason = type(exc).__name__
+            code = getattr(exc, "code", None)
+            if isinstance(code, int) and not isinstance(code, bool):
+                reason = f"{reason} {code}"
+            raise ReaderUnavailable(reason) from None
         if not isinstance(data, dict):
             raise ReaderUnavailable("NotAnObject")
         return data

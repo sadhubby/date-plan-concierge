@@ -449,6 +449,21 @@ class ConciergeTests(unittest.TestCase):
         self.assertEqual(len(loops), 2)
         self.assertIs(loops[0], loops[1])
 
+    def test_chat_command_exits_zero_on_ctrl_c_during_reply(self) -> None:
+        class InterruptedReader:
+            async def read(self, prompt: str) -> dict:
+                raise KeyboardInterrupt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "spots.sqlite3"
+            replace_spots(database, [make_spot()])
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "gem"}, clear=True), \
+                 patch("date_plan_concierge.chat_service.build_chat_service",
+                       return_value=self._chat_service(InterruptedReader())), \
+                 patch("builtins.input", side_effect=["hello", EOFError]), \
+                 redirect_stdout(StringIO()):
+                self.assertEqual(main(["chat", "--database", str(database)]), 0)
+
     def test_chat_command_exits_zero_on_ctrl_c(self) -> None:
         with patch.dict("os.environ", {"GEMINI_API_KEY": "gem"}, clear=True), \
              patch("date_plan_concierge.chat_service.build_chat_service"), \

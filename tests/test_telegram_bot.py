@@ -116,6 +116,13 @@ class MarkupAndLoaderTests(unittest.TestCase):
                 commands |= set(handler.commands)
         self.assertEqual(commands, {"start", "find", "help"})
 
+    def test_text_handler_does_not_block_other_updates(self):
+        app = build_application("123456:TEST", Path("x.sqlite3"), lambda: TODAY)
+        blocking = {type(h).__name__: h.block for h in app.handlers[0]}
+        self.assertFalse(blocking["MessageHandler"])
+        self.assertTrue(blocking["CommandHandler"])
+        self.assertTrue(blocking["CallbackQueryHandler"])
+
     def test_handlers_ignore_edited_messages(self):
         app = build_application("123456:TEST", Path("x.sqlite3"), lambda: TODAY)
         handlers = app.handlers[0]

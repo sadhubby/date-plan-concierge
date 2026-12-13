@@ -32,6 +32,7 @@ _CLEAR_FIELDS = ("category", "area", "landmark", "tags", "budget", "dates")
 _COMPARISONS = ("under", "up_to")
 _MAX_TEXT = 100
 _MAX_TAGS = 10
+_MAX_AMOUNT = Decimal(10_000_000)
 _WHEN_VALUES = ("today", "weekend", "date")
 
 
@@ -190,6 +191,8 @@ def _amount(data: dict) -> Decimal | None:
         raise ValueError("amount must be a number.") from None
     if not amount.is_finite() or amount < 0:
         raise ValueError("amount must be a non-negative number.")
+    if amount > _MAX_AMOUNT:
+        raise ValueError("amount is too large.")
     return amount
 
 
@@ -364,7 +367,7 @@ def apply_reading(
         fields["popups"] = reading.popups
 
     if reading.when == "today":
-        fields["dates"] = (today,)
+        fields["dates"] = None  # None follows the real date, even past midnight
     elif reading.when == "weekend":
         fields["dates"] = next_weekend(today)
     elif reading.when == "date" and reading.on_date is not None:
@@ -401,7 +404,7 @@ def render_turn(
         parts.append(describe(search, today))
         prefix = "\n\n".join(parts) + "\n\n"
         result = run_search(spots, to_query(search, today))
-        parts.append(format_results(result, budget=TEXT_BUDGET - len(prefix)))
+        parts.append(format_results(result, budget=max(TEXT_BUDGET - len(prefix), 0)))
         buttons = ((Button("New search", NEW_SEARCH),),)
     elif turn.kind == "ask_basis":
         parts.append(ASK_BASIS_TEXT)
@@ -431,8 +434,8 @@ Your output describes CHANGES to current_search, not the whole search.
 - landmark: a named place the user wants to be near, as typed.
 - tags_mode: "add" adds tags to the current ones; "replace" swaps them, use it when the user changes their mind about the kind of spot.
 - A new full request ("now show me gifts in Makati") replaces what it names: put the earlier fields it drops in clear. clear may hold: category, area, landmark, tags, budget, dates. Also use clear when the user says "any area", "no budget" and similar.
-- If pending_question is "amount", a bare number in the message is the amount. If it is "basis", a phrase like "per person" or "for two" answers the basis.
-- amount: a plain number in PHP, no currency text. comparison: "under" for "under", "below", "less than"; "up_to" for "up to", "max", "at most", "budget of". basis: "per person", "per item" or "per group" only when the user says it, or when pending_question is basis and the message answers it.
+- If pending_question is "amount", a bare number in the message is the amount. If it is "basis", a phrase like "per person" answers the basis.
+- amount: a plain number in PHP, no currency text. comparison: "under" for "under", "below", "less than"; "up_to" for "up to", "max", "at most", "budget of". "for two" or "for both of us" means "per group". basis: "per person", "per item" or "per group" only when the user says it, or when pending_question is basis and the message answers it.
 - budget_word: true only when the user mentions a budget or price ("cheap", "affordable") with no number.
 - when: "today", "weekend" or "date". For "date", also set on_date to the day as YYYY-MM-DD, using today to work out words like "tomorrow" or "next Friday".
 - popups: true for pop-ups or events, false only if the user asks to leave them out.

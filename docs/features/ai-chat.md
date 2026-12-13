@@ -148,9 +148,9 @@ Bot: Okay, starting fresh. What are you looking for?
 ## Technical specs
 
 - **SDK:** Google's `google-genai` Python SDK, with JSON output constrained
-  by a schema. The exact call (Interactions API or `generate_content`) and
-  the environment variable the SDK reads are confirmed against Google's docs
-  at build time.
+  by a schema. The call is `client.aio.models.generate_content` with
+  `response_json_schema`, and the key is passed explicitly to the client from
+  `GEMINI_API_KEY`.
 - **Settings:** `GEMINI_API_KEY` (in `.env`, never logged or committed) and
   `GEMINI_MODEL` (default chosen at build time from the free-tier Flash or
   Flash-Lite models, e.g. `gemini-3.5-flash-lite`; a setting because Google

@@ -19,8 +19,7 @@ OTHER_TEXT = (
     '"gifts near Rockwell" or "pop-ups this weekend", or tap /find.'
 )
 BUSY_TEXT = (
-    "Lots of people are typing right now, so I can't read typed messages for a "
-    "bit. Tap /find to search with buttons."
+    "I can't read more typed messages right now. Tap /find to search with buttons."
 )
 AI_DOWN_TEXT = "I can't read typed messages right now. Tap /find to search with buttons."
 HELP_TEXT = (
