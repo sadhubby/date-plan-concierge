@@ -1,6 +1,7 @@
 """Focused tests for CSV loading, matching rules, and benchmark output."""
 
 import csv
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ from typing import Mapping
 from unittest.mock import patch
 
 from date_plan_concierge.benchmarks import run_benchmarks
-from date_plan_concierge.cli import main
+from date_plan_concierge.cli import load_env_file, main
 from date_plan_concierge.csv_source import load_spots
 from date_plan_concierge.google_sheets import load_spots_from_sheet
 from date_plan_concierge.matching import (
@@ -349,6 +350,23 @@ class ConciergeTests(unittest.TestCase):
         token, database, today_fn = run.call_args.args
         self.assertEqual((token, database), ("123:abc", Path("x.sqlite3")))
         self.assertTrue(callable(today_fn))
+
+    def test_env_file_fills_unset_variables_without_overriding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env"
+            env_file.write_text(
+                "TELEGRAM_BOT_TOKEN=from-file\nSPOTS_SPREADSHEET_ID=sheet-from-file\n",
+                encoding="utf-8",
+            )
+            with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "from-shell"}, clear=True):
+                load_env_file(env_file)
+                self.assertEqual(os.environ["TELEGRAM_BOT_TOKEN"], "from-shell")
+                self.assertEqual(os.environ["SPOTS_SPREADSHEET_ID"], "sheet-from-file")
+
+    def test_missing_env_file_is_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {}, clear=True):
+            load_env_file(Path(directory) / ".env")
+            self.assertEqual(dict(os.environ), {})
 
 
 if __name__ == "__main__":

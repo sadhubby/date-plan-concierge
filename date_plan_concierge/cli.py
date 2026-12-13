@@ -9,6 +9,8 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from dotenv import load_dotenv
+
 from .benchmarks import run_benchmarks
 from .csv_source import load_spots as load_spots_from_csv
 from .google_sheets import load_spots_from_sheet
@@ -16,6 +18,15 @@ from .repository import load_spots as load_spots_from_database
 from .repository import replace_spots
 
 DEFAULT_DATABASE = Path("data/spots.sqlite3")
+DEFAULT_ENV_FILE = Path(".env")
+
+
+def load_env_file(path: Path = DEFAULT_ENV_FILE) -> None:
+    """Load ``KEY=value`` settings from a local env file into ``os.environ``.
+
+    Variables already set in the environment win, and a missing file is ignored.
+    """
+    load_dotenv(path, override=False)
 
 
 def _today_in_manila() -> date:
