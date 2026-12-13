@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import unittest
 from datetime import date
 from decimal import Decimal
@@ -7,7 +8,9 @@ from date_plan_concierge.chat_logic import (
     READING_SCHEMA,
     ChatSearch,
     Reading,
+    BASES,
     SheetOptions,
+    budget_phrase,
     describe,
     parse_reading,
     sheet_options,
@@ -40,6 +43,20 @@ class ChatLogicReadingTests(unittest.TestCase):
             set(READING_SCHEMA["properties"]), {f.name for f in dataclasses.fields(Reading)}
         )
         self.assertEqual(READING_SCHEMA["required"], ["intent"])
+
+    def test_reading_schema_is_plain_json_schema_with_enums(self):
+        self.assertNotIn("nullable", json.dumps(READING_SCHEMA))
+        props = READING_SCHEMA["properties"]
+        self.assertEqual(props["intent"]["enum"], ["search", "reset", "other"])
+        self.assertEqual(props["tags_mode"]["enum"], ["add", "replace"])
+        self.assertEqual(props["basis"]["enum"], [*BASES, None])
+        self.assertEqual(props["comparison"]["enum"], ["under", "up_to", None])
+        self.assertEqual(props["when"]["enum"], ["today", "weekend", "date", None])
+        self.assertIn("null", props["amount"]["type"])
+        self.assertIn("null", props["popups"]["type"])
+
+    def test_budget_phrase_without_basis(self):
+        self.assertEqual(budget_phrase(ChatSearch(budget=Decimal("300"))), "up to PHP 300")
 
     def test_parse_reading_fills_defaults(self):
         self.assertEqual(parse_reading({"intent": "other"}), Reading(intent="other"))

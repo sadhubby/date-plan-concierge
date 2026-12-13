@@ -98,9 +98,9 @@ class Reading:
 
 
 def _nullable_string(description: str, enum: Sequence[str] | None = None) -> dict:
-    schema: dict = {"type": "string", "nullable": True, "description": description}
+    schema: dict = {"type": ["string", "null"], "description": description}
     if enum is not None:
-        schema["enum"] = list(enum)
+        schema["enum"] = [*enum, None]
     return schema
 
 
@@ -121,7 +121,7 @@ READING_SCHEMA: dict = {
             "type": "array",
             "items": {"type": "string", "enum": list(_CLEAR_FIELDS)},
         },
-        "amount": {"type": "number", "nullable": True, "description": "Budget in PHP."},
+        "amount": {"type": ["number", "null"], "description": "Budget in PHP."},
         "basis": _nullable_string("What the amount is per.", BASES),
         "comparison": _nullable_string("How the amount limits spend.", _COMPARISONS),
         "budget_word": {
@@ -130,7 +130,7 @@ READING_SCHEMA: dict = {
         },
         "when": _nullable_string("When the user wants to go.", _WHEN_VALUES),
         "on_date": _nullable_string("The date as YYYY-MM-DD when `when` is date."),
-        "popups": {"type": "boolean", "nullable": True},
+        "popups": {"type": ["boolean", "null"]},
     },
     "required": ["intent"],
 }
