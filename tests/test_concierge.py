@@ -16,6 +16,9 @@ from unittest.mock import MagicMock, patch
 from google.auth.exceptions import RefreshError
 
 from date_plan_concierge.benchmarks import run_benchmarks
+from date_plan_concierge.bot_text import NOTICE_TEXT, OTHER_TEXT
+from date_plan_concierge.chat_memory import ChatMemory, RateLimits
+from date_plan_concierge.chat_service import DEFAULT_GEMINI_MODEL, ChatService
 from date_plan_concierge.cli import load_env_file, main
 from date_plan_concierge.csv_source import load_spots
 from date_plan_concierge.google_sheets import load_spots_from_sheet
@@ -352,6 +355,77 @@ class ConciergeTests(unittest.TestCase):
         token, database, today_fn = run.call_args.args
         self.assertEqual((token, database), ("123:abc", Path("x.sqlite3")))
         self.assertTrue(callable(today_fn))
+
+    def test_bot_command_builds_chat_service_when_gemini_key_set(self) -> None:
+        env = {
+            "TELEGRAM_BOT_TOKEN": "123:abc",
+            "GEMINI_API_KEY": " gem ",
+            "GEMINI_MAX_PER_MINUTE": "5",
+        }
+        with patch.dict("os.environ", env, clear=True), \
+             patch("date_plan_concierge.telegram_bot.run") as run, \
+             patch("date_plan_concierge.chat_service.build_chat_service") as build:
+            self.assertEqual(main(["bot"]), 0)
+        args = build.call_args.args
+        self.assertEqual(args[:4], ("gem", DEFAULT_GEMINI_MODEL, 5, 200))
+        self.assertTrue(callable(args[4]))
+        self.assertIs(run.call_args.kwargs["chat"], build.return_value)
+        self.assertEqual(run.call_args.kwargs["secrets"], ("gem",))
+
+    def test_bot_command_without_gemini_key_notes_buttons_only(self) -> None:
+        stderr = StringIO()
+        with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "123:abc"}, clear=True), \
+             patch("date_plan_concierge.telegram_bot.run") as run, \
+             patch("sys.stderr", stderr):
+            self.assertEqual(main(["bot"]), 0)
+        self.assertNotIn("chat", run.call_args.kwargs)
+        self.assertEqual(len(run.call_args.args), 3)
+        self.assertIn("GEMINI_API_KEY is not set", stderr.getvalue())
+
+    def test_bot_command_rejects_bad_gemini_limit(self) -> None:
+        env = {
+            "TELEGRAM_BOT_TOKEN": "123:abc",
+            "GEMINI_API_KEY": "gem",
+            "GEMINI_MAX_PER_DAY": "lots",
+        }
+        stderr = StringIO()
+        with patch.dict("os.environ", env, clear=True), \
+             patch("date_plan_concierge.telegram_bot.run") as run, \
+             patch("sys.stderr", stderr):
+            self.assertEqual(main(["bot"]), 2)
+        run.assert_not_called()
+        self.assertIn(
+            "GEMINI_MAX_PER_DAY must be a positive whole number.", stderr.getvalue()
+        )
+
+    def test_chat_command_prints_replies_until_eof(self) -> None:
+        class FakeReader:
+            async def read(self, prompt: str) -> dict:
+                return {"intent": "other"}
+
+        service = ChatService(
+            FakeReader(),
+            ChatMemory(),
+            RateLimits(per_minute=10, per_day=100, today_fn=lambda: date(2026, 12, 10)),
+        )
+        stdout = StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "spots.sqlite3"
+            replace_spots(database, [make_spot()])
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "gem"}, clear=True), \
+                 patch("date_plan_concierge.chat_service.build_chat_service",
+                       return_value=service), \
+                 patch("builtins.input", side_effect=["hello", "", EOFError]), \
+                 redirect_stdout(stdout):
+                self.assertEqual(main(["chat", "--database", str(database)]), 0)
+        self.assertIn(NOTICE_TEXT, stdout.getvalue())
+        self.assertIn(OTHER_TEXT, stdout.getvalue())
+
+    def test_chat_command_requires_gemini_key(self) -> None:
+        stderr = StringIO()
+        with patch.dict("os.environ", {}, clear=True), patch("sys.stderr", stderr):
+            self.assertEqual(main(["chat"]), 2)
+        self.assertIn("GEMINI_API_KEY", stderr.getvalue())
 
     def test_sync_with_expired_google_login_prints_one_line_error(self) -> None:
         service = MagicMock()

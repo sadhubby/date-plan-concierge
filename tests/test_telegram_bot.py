@@ -13,7 +13,13 @@ from telegram import Bot, Chat, Message, MessageEntity, Update
 from telegram.error import BadRequest, InvalidToken
 from telegram.ext import CommandHandler
 
-from date_plan_concierge.bot_flow import Button, Screen, handle_tap, start_screen
+from date_plan_concierge.bot_flow import (
+    NEW_SEARCH,
+    Button,
+    Screen,
+    handle_tap,
+    start_screen,
+)
 from date_plan_concierge.bot_text import FALLBACK_TEXT, HELP_TEXT, UNAVAILABLE_TEXT
 from date_plan_concierge.repository import replace_spots
 from date_plan_concierge.telegram_bot import (
@@ -68,13 +74,15 @@ class RestoreLogging(unittest.TestCase):
     def setUp(self):
         root = logging.getLogger()
         httpx_logger = logging.getLogger("httpx")
-        saved = (root.handlers[:], root.level, httpx_logger.level)
+        httpx2_logger = logging.getLogger("httpx2")
+        saved = (root.handlers[:], root.level, httpx_logger.level, httpx2_logger.level)
         formatters = [(handler, handler.formatter) for handler in root.handlers]
 
         def restore():
             root.handlers[:] = saved[0]
             root.setLevel(saved[1])
             httpx_logger.setLevel(saved[2])
+            httpx2_logger.setLevel(saved[3])
             for handler, formatter in formatters:
                 handler.setFormatter(formatter)
 
@@ -131,6 +139,22 @@ class LoggingAndStartupTests(RestoreLogging):
         configure_logging(TOKEN)
         self.assertGreaterEqual(
             logging.getLogger("httpx").getEffectiveLevel(), logging.WARNING
+        )
+
+    def test_configure_logging_redacts_every_secret(self):
+        logging.getLogger().handlers[:] = []
+        configure_logging("TOKEN", "GEMKEY", "")
+        record = logging.LogRecord(
+            "x", logging.ERROR, __file__, 1, "a TOKEN and GEMKEY here", None, None
+        )
+        handlers = logging.getLogger().handlers
+        self.assertTrue(handlers)
+        for handler in handlers:
+            text = handler.format(record)
+            self.assertNotIn("TOKEN", text)
+            self.assertNotIn("GEMKEY", text)
+        self.assertGreaterEqual(
+            logging.getLogger("httpx2").getEffectiveLevel(), logging.WARNING
         )
 
     def test_configure_logging_redacts_token_including_tracebacks(self):
@@ -204,6 +228,69 @@ class LoggingAndStartupTests(RestoreLogging):
         self.assertIs(logs.records[0].exc_info[1], error)
         self.assertIn("KeyError: 'boom'", output)
         self.assertNotIn("PRIVATE-USER-TEXT", output)
+
+
+def make_chat():
+    chat = Mock()
+    chat.reply = AsyncMock(
+        return_value=Screen("typed reply", ((Button("New search", NEW_SEARCH),),))
+    )
+    chat.forget = Mock()
+    return chat
+
+
+class TypedChatTests(unittest.IsolatedAsyncioTestCase):
+    async def test_text_uses_chat_service_when_configured(self):
+        chat = make_chat()
+        update = make_update()
+        update.effective_chat.id = 42
+        update.message.text = "cheap cafe"
+        await BotHandlers(lambda: SPOTS, lambda: TODAY, chat).text(update, MagicMock())
+        chat.reply.assert_awaited_once_with(42, "cheap cafe", SPOTS, TODAY)
+        args, kwargs = update.message.reply_text.await_args
+        self.assertEqual(args, ("typed reply",))
+        self.assertEqual(
+            flat(kwargs["reply_markup"]), [[("New search", NEW_SEARCH)]]
+        )
+
+    async def test_text_without_chat_keeps_fallback(self):
+        update = make_update()
+        await make_handlers().text(update, MagicMock())
+        update.message.reply_text.assert_awaited_once_with(FALLBACK_TEXT)
+
+    async def test_text_with_unavailable_snapshot_skips_chat(self):
+        chat = make_chat()
+        handlers = BotHandlers(
+            Mock(side_effect=FileNotFoundError("x")), lambda: TODAY, chat
+        )
+        update = make_update()
+        update.effective_chat.id = 42
+        with self.assertLogs("date_plan_concierge.telegram_bot", "ERROR"):
+            await handlers.text(update, MagicMock())
+        args, _ = update.message.reply_text.await_args
+        self.assertEqual(args, (UNAVAILABLE_TEXT,))
+        chat.reply.assert_not_awaited()
+
+    async def test_start_and_new_search_tap_forget_typed_chat(self):
+        chat = make_chat()
+        handlers = BotHandlers(lambda: SPOTS, lambda: TODAY, chat)
+        update = make_update()
+        update.effective_chat.id = 42
+        await handlers.start(update, MagicMock())
+        chat.forget.assert_called_once_with(42)
+        chat.forget.reset_mock()
+        update.callback_query.data = NEW_SEARCH
+        await handlers.tap(update, MagicMock())
+        chat.forget.assert_called_once_with(42)
+        chat.forget.reset_mock()
+        update.callback_query.data = next(
+            b.data
+            for row in start_screen(SPOTS, TODAY).buttons
+            for b in row
+            if b.label == "Cafe"
+        )
+        await handlers.tap(update, MagicMock())
+        chat.forget.assert_not_called()
 
 
 class HandlerTests(unittest.IsolatedAsyncioTestCase):

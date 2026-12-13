@@ -24,8 +24,9 @@ from telegram.ext import (
 )
 
 from . import repository
-from .bot_flow import Screen, handle_tap, start_screen
+from .bot_flow import NEW_SEARCH, Screen, handle_tap, start_screen
 from .bot_text import FALLBACK_TEXT, HELP_TEXT, UNAVAILABLE_TEXT
+from .chat_service import ChatService
 from .models import Spot
 
 logger = logging.getLogger(__name__)
@@ -74,9 +75,15 @@ class BotHandlers:
         self,
         load_spots: Callable[[], list[Spot]],
         today_fn: Callable[[], date],
+        chat: ChatService | None = None,
     ) -> None:
         self._load_spots = load_spots
         self._today_fn = today_fn
+        self._chat = chat
+
+    def _forget(self, update: Update) -> None:
+        if self._chat is not None:
+            self._chat.forget(update.effective_chat.id)
 
     def _screen(self, build: Callable[[list[Spot], date], Screen]) -> Screen:
         return load_screen(
@@ -85,6 +92,7 @@ class BotHandlers:
 
     async def start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle /start and /find by showing the first question."""
+        self._forget(update)
         screen = self._screen(start_screen)
         await update.message.reply_text(screen.text, reply_markup=to_markup(screen))
 
@@ -100,6 +108,8 @@ class BotHandlers:
         except BadRequest as error:
             logger.warning("Could not answer a button tap: %s", error)
         data = query.data
+        if data == NEW_SEARCH:
+            self._forget(update)
         screen = self._screen(lambda spots, today: handle_tap(data, spots, today))
         try:
             await query.edit_message_text(screen.text, reply_markup=to_markup(screen))
@@ -108,8 +118,20 @@ class BotHandlers:
                 raise
 
     async def text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """Handle free text by pointing the user at the buttons."""
-        await update.message.reply_text(FALLBACK_TEXT)
+        """Answer free text with the chat service, or point to the buttons."""
+        if self._chat is None:
+            await update.message.reply_text(FALLBACK_TEXT)
+            return
+        try:
+            spots = self._load_spots()
+        except (OSError, sqlite3.Error, ValueError):
+            logger.exception("Could not load the spot snapshot")
+            await update.message.reply_text(UNAVAILABLE_TEXT, reply_markup=None)
+            return
+        screen = await self._chat.reply(
+            update.effective_chat.id, update.message.text, spots, self._today_fn()
+        )
+        await update.message.reply_text(screen.text, reply_markup=to_markup(screen))
 
 
 async def _log_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -120,33 +142,40 @@ _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 
 class _RedactingFormatter(logging.Formatter):
-    """Formatter that removes the bot token from the formatted text."""
+    """Formatter that removes secrets from the formatted text."""
 
-    def __init__(self, token: str) -> None:
+    def __init__(self, *secrets: str) -> None:
         super().__init__(_LOG_FORMAT)
-        self._token = token
+        self._secrets = [secret for secret in secrets if secret]
 
     def format(self, record: logging.LogRecord) -> str:
-        return super().format(record).replace(self._token, "[redacted]")
+        text = super().format(record)
+        for secret in self._secrets:
+            text = text.replace(secret, "[redacted]")
+        return text
 
 
-def configure_logging(token: str) -> None:
-    """Log at INFO, keeping the token out of every line, tracebacks included.
+def configure_logging(*secrets: str) -> None:
+    """Log at INFO, keeping every secret out of every line, tracebacks included.
 
     httpx stays at WARNING because its INFO lines include the token, and the
-    root handlers redact it from anything else that mentions it.
+    root handlers redact the secrets from anything else that mentions them.
     """
     logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT)
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
     for handler in logging.getLogger().handlers:
-        handler.setFormatter(_RedactingFormatter(token))
+        handler.setFormatter(_RedactingFormatter(*secrets))
 
 
 def build_application(
-    token: str, database: Path, today_fn: Callable[[], date]
+    token: str,
+    database: Path,
+    today_fn: Callable[[], date],
+    chat: ChatService | None = None,
 ) -> Application:
     """Build the bot application without contacting Telegram."""
-    handlers = BotHandlers(spot_loader(database), today_fn)
+    handlers = BotHandlers(spot_loader(database), today_fn, chat)
     app = ApplicationBuilder().token(token).build()
     # Edited messages have no ``update.message``; only new messages get replies.
     new_message = filters.UpdateType.MESSAGE
@@ -162,14 +191,20 @@ def build_application(
     return app
 
 
-def run(token: str, database: Path, today_fn: Callable[[], date]) -> None:
+def run(
+    token: str,
+    database: Path,
+    today_fn: Callable[[], date],
+    chat: ChatService | None = None,
+    secrets: tuple[str, ...] = (),
+) -> None:
     """Configure logging and poll Telegram until interrupted.
 
     Startup failures become a ``RuntimeError`` whose message never includes
     the token or Telegram's error text.
     """
-    configure_logging(token)
-    app = build_application(token, database, today_fn)
+    configure_logging(token, *secrets)
+    app = build_application(token, database, today_fn, chat)
     try:
         app.run_polling()
     except InvalidToken:

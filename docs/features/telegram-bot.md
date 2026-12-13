@@ -1,7 +1,7 @@
 # Telegram Bot
 
 Status: Complete
-Last Updated: 2026-12-13
+Last Updated: 2026-12-14
 
 ## Overview
 
@@ -155,6 +155,8 @@ Bot: <results>
 
 ## Implementation notes
 
+- **Typed chats:** typed chats now keep a short in-memory search per chat
+  (see `ai-chat.md`); `/start`, `/find` and `[New search]` clear it.
 - **Token redaction and clean startup errors:** `configure_logging(token)`
   sets up INFO logging, keeps `httpx` at WARNING, and installs a formatter
   on the root handlers that replaces the token with `[redacted]` in the
