@@ -9,6 +9,8 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from dotenv import load_dotenv
+
 from .benchmarks import run_benchmarks
 from .csv_source import load_spots as load_spots_from_csv
 from .google_sheets import load_spots_from_sheet
@@ -16,6 +18,15 @@ from .repository import load_spots as load_spots_from_database
 from .repository import replace_spots
 
 DEFAULT_DATABASE = Path("data/spots.sqlite3")
+DEFAULT_ENV_FILE = Path(".env")
+
+
+def load_env_file(path: Path = DEFAULT_ENV_FILE) -> None:
+    """Load ``KEY=value`` settings from a local env file into ``os.environ``.
+
+    Variables already set in the environment win, and a missing file is ignored.
+    """
+    load_dotenv(path, override=False)
 
 
 def _today_in_manila() -> date:
@@ -75,13 +86,23 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"SQLite database path (default: {DEFAULT_DATABASE})",
     )
     _add_today_argument(benchmark_parser)
+
+    bot_parser = commands.add_parser(
+        "bot", help="run the Telegram bot (token from TELEGRAM_BOT_TOKEN)"
+    )
+    bot_parser.add_argument(
+        "--database",
+        type=Path,
+        default=DEFAULT_DATABASE,
+        help=f"SQLite database path (default: {DEFAULT_DATABASE})",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run a CSV benchmark, Sheets sync, or SQLite-backed benchmark command."""
     arguments = list(sys.argv[1:] if argv is None else argv)
-    if arguments and arguments[0] not in {"sync", "benchmarks", "-h", "--help"}:
+    if arguments and arguments[0] not in {"sync", "benchmarks", "bot", "-h", "--help"}:
         try:
             return _run_csv_command(arguments)
         except (OSError, ValueError, sqlite3.Error, RuntimeError) as error:
@@ -105,6 +126,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             spots = load_spots_from_sheet(args.spreadsheet_id)
             replace_spots(args.database, spots)
             print(f"Synced {len(spots)} listings to {args.database}")
+            return 0
+
+        if args.command == "bot":
+            token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+            if not token:
+                raise ValueError("Set TELEGRAM_BOT_TOKEN to the token from @BotFather.")
+            from . import telegram_bot
+
+            telegram_bot.run(token, args.database, _today_in_manila)
             return 0
 
         spots = load_spots_from_database(args.database)

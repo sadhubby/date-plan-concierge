@@ -1,6 +1,7 @@
 """Persist and retrieve the local SQLite snapshot of spreadsheet listings."""
 
 import sqlite3
+from contextlib import closing
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -93,7 +94,7 @@ def replace_spots(database_path: Path, spots: list[Spot]) -> None:
 
 def load_spots(database_path: Path) -> list[Spot]:
     """Read the current SQLite snapshot and restore typed domain values."""
-    with sqlite3.connect(database_path) as connection:
+    with closing(sqlite3.connect(database_path)) as connection:
         rows = connection.execute(_SELECT_SPOTS).fetchall()
 
     return [

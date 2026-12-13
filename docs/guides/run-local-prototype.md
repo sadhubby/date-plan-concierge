@@ -1,7 +1,7 @@
 # Run and Sync the Local Prototype
 
 Status: In-Progress
-Last Updated: 2026-11-30
+Last Updated: 2026-12-13
 
 ## Requirements
 
@@ -41,7 +41,16 @@ already have permission to view the spreadsheet.
    read-only Sheets scope. This creates local ADC credentials
    under your home directory; the app discovers them without a credentials
    path.
-6. Set the spreadsheet ID:
+6. Set the spreadsheet ID (the part of the sheet's URL between `/d/` and
+   `/edit`). Either put it in a `.env` file in the repository root, which is
+   git-ignored and loaded automatically by `python -m date_plan_concierge`:
+
+   ```sh
+   cp .env.example .env    # then edit .env
+   chmod 600 .env
+   ```
+
+   or export it in your shell, which takes precedence over `.env`:
 
    ```sh
    export SPOTS_SPREADSHEET_ID="your-spreadsheet-id"
@@ -84,6 +93,26 @@ python -m date_plan_concierge benchmarks --today 2026-12-05
 
 The default date is determined in Asia/Manila. “This weekend” means the
 Saturday and Sunday calculated from that date.
+
+## Run the Telegram bot
+
+1. In Telegram, message [@BotFather](https://t.me/BotFather), send `/newbot`,
+   and follow the prompts to receive a bot token.
+2. Put the token in `.env` as `TELEGRAM_BOT_TOKEN=...` (see `.env.example`),
+   or export it in your shell. Never commit it:
+
+   ```sh
+   export TELEGRAM_BOT_TOKEN="123456:your-token-here"
+   ```
+
+3. Make sure a snapshot exists, then start the bot:
+
+   ```sh
+   python -m date_plan_concierge sync
+   python -m date_plan_concierge bot
+   ```
+
+People can reach the bot only while this process runs. Stop it with Ctrl+C.
 
 ## CSV fallback
 

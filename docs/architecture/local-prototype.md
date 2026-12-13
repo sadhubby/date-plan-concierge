@@ -9,7 +9,8 @@ Google Sheets is the source of truth. The Python prototype reads the `Spot`
 tab using the Google Sheets API's read-only scope, validates and converts the
 rows into typed `Spot` records, then atomically replaces a local SQLite
 snapshot. The benchmark rules read either that snapshot or a CSV export.
-Telegram and AI integrations are not implemented yet.
+The Telegram bot runs on top of the same snapshot; AI integration is not
+implemented yet.
 
 ## Package layout
 
@@ -23,13 +24,19 @@ Telegram and AI integrations are not implemented yet.
 | `date_plan_concierge.matching` | Pure matching, budget, date, and display helpers |
 | `date_plan_concierge.search` | `SpotQuery` and pure search returning grouped matches with reasons |
 | `date_plan_concierge.benchmarks` | The three fixed benchmark flows and user-facing results |
-| `date_plan_concierge.cli` | Sync, SQLite benchmark, and CSV benchmark commands |
+| `date_plan_concierge.bot_text` | Plain-text result and help messages |
+| `date_plan_concierge.bot_flow` | Pure button flow: screens, callback data, choices → `SpotQuery` |
+| `date_plan_concierge.telegram_bot` | python-telegram-bot adapter: long polling, per-update snapshot reload |
+| `date_plan_concierge.cli` | Sync, SQLite benchmark, CSV benchmark, and bot commands |
 | `date_plan_concierge.__main__` | Enables `python -m date_plan_concierge` |
 
 The sync flow is API adapter → shared parser → repository. The benchmark flow
 is CLI → repository or CSV adapter → benchmark queries → search → matching helpers.
-Matching does not perform I/O, keeping the rules testable and reusable by a
-future Telegram interface.
+The bot flow is Telegram update → telegram_bot adapter → bot_flow → search → bot_text.
+Matching does not perform I/O, keeping the rules testable and reusable by the
+Telegram interface. The bot reloads the snapshot on every update, so a fresh
+`sync` is picked up without a restart; `repository.load_spots` closes its
+SQLite connection after each load.
 
 ## Sync and storage behavior
 
@@ -72,6 +79,7 @@ checkboxes, or reversed price ranges are reported as input errors.
 
 ## Future integration
 
-The matching functions can be called by a Telegram adapter without changing
-the data-source or benchmark rules. The prototype currently performs a manual
-sync; scheduling, hosting, Telegram, and AI integrations remain future work.
+The Telegram adapter calls the matching functions without changing the
+data-source or benchmark rules. The prototype currently performs a manual
+sync and runs the bot locally; hosting, scheduled sync, and AI integration
+remain future work.

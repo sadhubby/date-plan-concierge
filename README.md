@@ -2,8 +2,8 @@
 
 The Python prototype reads the Google Sheets `Spot` tab with read-only
 permissions, validates its rows, and stores a local SQLite snapshot. Google
-Sheets remains the source of truth. Telegram and AI integrations are not
-implemented yet.
+Sheets remains the source of truth. AI integration is not implemented
+yet.
 
 ## Install
 
@@ -40,7 +40,16 @@ with a separate service account.
 5. In the browser window, sign in with the personal account that can view the
    spreadsheet and approve the requested access. The app itself requests the
    read-only Sheets scope.
-6. Set the spreadsheet ID:
+6. Set the spreadsheet ID (the part of the sheet's URL between `/d/` and
+   `/edit`). Either put it in a `.env` file in the repository root, which is
+   git-ignored and loaded automatically by `python -m date_plan_concierge`:
+
+   ```sh
+   cp .env.example .env    # then edit .env
+   chmod 600 .env
+   ```
+
+   or export it in your shell, which takes precedence over `.env`:
 
    ```sh
    export SPOTS_SPREADSHEET_ID="your-spreadsheet-id"
@@ -81,6 +90,26 @@ benchmarking, the CSV workflow remains available:
 ```sh
 python -m date_plan_concierge /path/to/Spot.csv
 ```
+
+## Run the Telegram bot
+
+1. In Telegram, message [@BotFather](https://t.me/BotFather), send `/newbot`,
+   and follow the prompts to receive a bot token.
+2. Put the token in `.env` as `TELEGRAM_BOT_TOKEN=...` (see `.env.example`),
+   or export it in your shell. Never commit it:
+
+   ```sh
+   export TELEGRAM_BOT_TOKEN="123456:your-token-here"
+   ```
+
+3. Make sure a snapshot exists, then start the bot:
+
+   ```sh
+   python -m date_plan_concierge sync
+   python -m date_plan_concierge bot
+   ```
+
+People can reach the bot only while this process runs. Stop it with Ctrl+C.
 
 For more details, see the [local prototype guide](docs/guides/run-local-prototype.md)
 and [architecture notes](docs/architecture/local-prototype.md).
