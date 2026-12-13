@@ -4,14 +4,24 @@ The model never writes text users see; it only returns a structured ``Reading``
 that this module validates. No network, file or logging happens here.
 """
 
+import json
 from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import date, datetime
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
+from .bot_flow import NEW_SEARCH, Button, Screen
+from .bot_text import (
+    ASK_AMOUNT_TEXT,
+    ASK_BASIS_TEXT,
+    NOTICE_TEXT,
+    OTHER_TEXT,
+    RESET_TEXT,
+    format_results,
+)
 from .matching import is_active, next_weekend, normalize
 from .models import Spot
-from .search import SpotQuery
+from .search import SpotQuery, search as run_search
 
 BASES = ("per person", "per item", "per group")
 
@@ -275,3 +285,175 @@ def describe(search: ChatSearch, today: date) -> str:
     if dates:
         parts.append(dates)
     return "Searching: " + " · ".join(parts)
+
+
+@dataclass(frozen=True)
+class Turn:
+    """The outcome of one message: new memory, reply kind and dropped notes.
+
+    ``kind`` is ``results``, ``ask_basis``, ``ask_amount``, ``reset`` or
+    ``other``; a ``state`` of ``None`` means the memory is cleared.
+    """
+
+    state: ChatState | None
+    kind: str
+    dropped: tuple[str, ...]
+
+
+_MAX_DAYS_AHEAD = 60
+
+
+def _label(options: Sequence[str], value: str) -> str | None:
+    key = normalize(value)
+    return next((label for label in options if normalize(label) == key), None)
+
+
+def apply_reading(
+    state: ChatState | None, reading: Reading, options: SheetOptions, today: date
+) -> Turn:
+    """Merge a reading into the chat's memory and decide how to reply."""
+    if reading.intent == "reset":
+        return Turn(None, "reset", ())
+    if reading.intent == "other":
+        return Turn(state or ChatState(), "other", ())
+
+    current = state.search if state else ChatSearch()
+    dropped: list[str] = []
+    fields: dict = {}
+
+    if "budget" in reading.clear:
+        fields.update(budget=None, basis=None, inclusive=True)
+    if "dates" in reading.clear:
+        fields["dates"] = None
+    for name in ("category", "area", "landmark"):
+        if name in reading.clear:
+            fields[name] = None
+    tags = frozenset() if "tags" in reading.clear else current.tags
+
+    for name, wanted, known, note in (
+        ("category", reading.category, options.categories, 'The sheet has no category "{}".'),
+        ("area", reading.area, options.areas, 'The sheet has no area "{}".'),
+    ):
+        if wanted is None:
+            continue
+        label = _label(known, wanted)
+        if label is None:
+            dropped.append(note.format(wanted))
+        else:
+            fields[name] = label
+    new_tags: set[str] = set()
+    for tag in reading.tags:
+        label = _label(options.tags, tag)
+        if label is None:
+            dropped.append(f'No spot in the sheet is tagged "{tag}".')
+        else:
+            new_tags.add(label)
+    if reading.landmark is not None and reading.landmark.strip():
+        fields["landmark"] = reading.landmark.strip()
+    if new_tags:
+        tags = frozenset(new_tags) if reading.tags_mode == "replace" else tags | new_tags
+    fields["tags"] = tags
+    if reading.popups is not None:
+        fields["popups"] = reading.popups
+
+    if reading.when == "today":
+        fields["dates"] = (today,)
+    elif reading.when == "weekend":
+        fields["dates"] = next_weekend(today)
+    elif reading.when == "date" and reading.on_date is not None:
+        if today <= reading.on_date <= today + timedelta(days=_MAX_DAYS_AHEAD):
+            fields["dates"] = (reading.on_date,)
+        else:
+            dropped.append(f"I can only check dates in the next {_MAX_DAYS_AHEAD} days.")
+
+    if reading.amount is not None:
+        fields["budget"] = reading.amount
+        fields["inclusive"] = reading.comparison != "under"
+    if reading.basis is not None:
+        fields["basis"] = reading.basis
+
+    merged = replace(current, **fields)
+    if reading.budget_word and reading.amount is None:
+        kind, pending = "ask_amount", "amount"
+    elif merged.budget is not None and merged.basis is None:
+        kind, pending = "ask_basis", "basis"
+    else:
+        kind, pending = "results", None
+    return Turn(ChatState(merged, pending), kind, tuple(dropped))
+
+
+def render_turn(
+    turn: Turn, spots: Sequence[Spot], today: date, *, first: bool
+) -> Screen:
+    """Build the reply for a turn from fixed bot text; the model writes none."""
+    parts: list[str] = [NOTICE_TEXT] if first else []
+    parts.extend(turn.dropped)
+    buttons: tuple[tuple[Button, ...], ...] = ()
+    search = turn.state.search if turn.state else ChatSearch()
+    if turn.kind == "results":
+        parts.append(describe(search, today))
+        parts.append(format_results(run_search(spots, to_query(search, today))))
+        buttons = ((Button("New search", NEW_SEARCH),),)
+    elif turn.kind == "ask_basis":
+        parts.append(ASK_BASIS_TEXT)
+    elif turn.kind == "ask_amount":
+        text = ASK_AMOUNT_TEXT
+        if search.budget is not None:
+            text += f" Right now it's {budget_phrase(search)}."
+        parts.append(text)
+    elif turn.kind == "reset":
+        parts.append(RESET_TEXT)
+    else:
+        parts.append(OTHER_TEXT)
+    return Screen("\n\n".join(parts), buttons)
+
+
+SYSTEM_INSTRUCTION = """\
+You read one message from a user of a date-spot search bot and return ONLY a JSON object that follows the given schema. Never write anything else.
+
+You are given JSON with: message (what the user typed), today, current_search (the search so far; null means not set), pending_question (basis, amount or null), and the lists categories, areas and tags that exist in the sheet.
+
+Your output describes CHANGES to current_search, not the whole search.
+- Fields the message does not mention: use null, or omit them. Never repeat current_search values.
+- intent: "search" for any request about spots, including answers to the pending question or changes to the current search. "reset" for "start over" or "never mind". "other" for anything that is not a spot request (greetings, questions about you, chit-chat).
+- category, area, tags: copy the exact value from the lists categories, areas and tags. If nothing in the list fits, still give the user's own word.
+- landmark: a named place the user wants to be near, as typed.
+- tags_mode: "add" adds tags to the current ones; "replace" swaps them, use it when the user changes their mind about the kind of spot.
+- A new full request ("now show me gifts in Makati") replaces what it names: put the earlier fields it drops in clear. clear may hold: category, area, landmark, tags, budget, dates. Also use clear when the user says "any area", "no budget" and similar.
+- amount: a plain number in PHP, no currency text. comparison: "under" for "under", "below", "less than"; "up_to" for "up to", "max", "at most", "budget of". basis: "per person", "per item" or "per group" only when the user says it, or when pending_question is basis and the message answers it.
+- budget_word: true only when the user mentions a budget or price ("cheap", "affordable") with no number.
+- when: "today", "weekend" or "date". For "date", also set on_date to the day as YYYY-MM-DD, using today to work out words like "tomorrow" or "next Friday".
+- popups: true for pop-ups or events, false only if the user asks to leave them out.
+"""
+
+
+def build_prompt(
+    message: str, state: ChatState | None, options: SheetOptions, today: date
+) -> str:
+    """Build the model's user content as JSON; it carries no user identity."""
+    search = state.search if state else ChatSearch()
+    return json.dumps(
+        {
+            "message": message,
+            "today": f"{today.isoformat()} ({today:%A})",
+            "current_search": {
+                "category": search.category,
+                "area": search.area,
+                "landmark": search.landmark,
+                "tags": sorted(search.tags),
+                "popups": search.popups,
+                "dates": (
+                    None
+                    if search.dates is None
+                    else [day.isoformat() for day in search.dates]
+                ),
+                "budget": None if search.budget is None else str(search.budget),
+                "basis": search.basis,
+                "inclusive": search.inclusive,
+            },
+            "pending_question": state.pending if state else None,
+            "categories": list(options.categories),
+            "areas": list(options.areas),
+            "tags": list(options.tags),
+        }
+    )

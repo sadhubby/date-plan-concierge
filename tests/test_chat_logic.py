@@ -1,10 +1,25 @@
 import dataclasses
 import json
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
+from date_plan_concierge.bot_flow import NEW_SEARCH, Button, Screen
+from date_plan_concierge.bot_text import (
+    ASK_AMOUNT_TEXT,
+    ASK_BASIS_TEXT,
+    NOTICE_TEXT,
+    OTHER_TEXT,
+    RESET_TEXT,
+    format_results,
+)
 from date_plan_concierge.chat_logic import (
+    SYSTEM_INSTRUCTION,
+    ChatState,
+    Turn,
+    apply_reading,
+    build_prompt,
+    render_turn,
     READING_SCHEMA,
     ChatSearch,
     Reading,
@@ -16,7 +31,7 @@ from date_plan_concierge.chat_logic import (
     sheet_options,
     to_query,
 )
-from date_plan_concierge.search import SpotQuery
+from date_plan_concierge.search import SpotQuery, search
 from tests.factories import make_spot
 
 TODAY = date(2026, 12, 10)
@@ -142,3 +157,95 @@ class ChatLogicReadingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+OPTIONS = sheet_options(SPOTS)
+
+
+def read(**fields):
+    return Reading(intent="search", **fields)
+
+
+class ChatLogicTurnTests(unittest.TestCase):
+    def test_first_request_sets_sheet_labels_and_shows_results(self):
+        turn = apply_reading(None, read(category="cafe", area="bgc", landmark=" Rockwell Center "), OPTIONS, TODAY)
+        self.assertEqual(turn, Turn(ChatState(ChatSearch(category="Cafe", area="BGC", landmark="Rockwell Center")), "results", ()))
+
+    def test_follow_up_changes_only_named_fields(self):
+        state = ChatState(ChatSearch(category="Cafe", area="BGC", budget=Decimal("300"), basis="per person"))
+        turn = apply_reading(state, read(area="Makati"), OPTIONS, TODAY)
+        self.assertEqual(turn.state.search, ChatSearch(category="Cafe", area="Makati", budget=Decimal("300"), basis="per person"))
+
+    def test_new_amount_keeps_previous_basis_and_comparison_sets_inclusive(self):
+        state = ChatState(ChatSearch(budget=Decimal("300"), basis="per person"))
+        turn = apply_reading(state, read(amount=Decimal("200"), comparison="under"), OPTIONS, TODAY)
+        self.assertEqual((turn.kind, turn.state.search), ("results", ChatSearch(budget=Decimal("200"), basis="per person", inclusive=False)))
+
+    def test_amount_without_basis_asks_for_basis_then_answer_completes(self):
+        asked = apply_reading(None, read(category="Cafe", amount=Decimal("300")), OPTIONS, TODAY)
+        self.assertEqual((asked.kind, asked.state.pending), ("ask_basis", "basis"))
+        done = apply_reading(asked.state, read(basis="per person"), OPTIONS, TODAY)
+        self.assertEqual(done, Turn(ChatState(ChatSearch(category="Cafe", budget=Decimal("300"), basis="per person")), "results", ()))
+
+    def test_budget_word_without_amount_asks_for_amount(self):
+        state = ChatState(ChatSearch(category="Cafe", budget=Decimal("300"), basis="per person"))
+        turn = apply_reading(state, read(budget_word=True), OPTIONS, TODAY)
+        self.assertEqual((turn.kind, turn.state.pending, turn.state.search.budget), ("ask_amount", "amount", Decimal("300")))
+
+    def test_clear_and_tag_modes(self):
+        state = ChatState(ChatSearch(area="BGC", tags=frozenset({"coffee"}), budget=Decimal("300"), basis="per item", inclusive=False))
+        self.assertEqual(apply_reading(state, read(tags=("vinyl",)), OPTIONS, TODAY).state.search.tags, frozenset({"coffee", "vinyl"}))
+        self.assertEqual(apply_reading(state, read(tags=("Vinyl",), tags_mode="replace"), OPTIONS, TODAY).state.search.tags, frozenset({"vinyl"}))
+        cleared = apply_reading(state, read(clear=frozenset({"area", "tags", "budget"})), OPTIONS, TODAY)
+        self.assertEqual(cleared.state.search, ChatSearch())
+
+    def test_unknown_values_are_dropped_with_notes(self):
+        turn = apply_reading(None, read(category="Bar", area="Cebu", tags=("romantic", "vinyl")), OPTIONS, TODAY)
+        self.assertEqual(turn.state.search, ChatSearch(tags=frozenset({"vinyl"})))
+        self.assertEqual(turn.dropped, ('The sheet has no category "Bar".', 'The sheet has no area "Cebu".', 'No spot in the sheet is tagged "romantic".'))
+
+    def test_dates(self):
+        weekend = apply_reading(None, read(when="weekend", popups=True), OPTIONS, TODAY)
+        self.assertEqual(weekend.state.search, ChatSearch(popups=True, dates=(SAT, SUN)))
+        self.assertEqual(apply_reading(weekend.state, read(when="today"), OPTIONS, TODAY).state.search.dates, (TODAY,))
+        for day in (TODAY + timedelta(days=61), TODAY - timedelta(days=1)):
+            with self.subTest(day=day):
+                turn = apply_reading(None, read(when="date", on_date=day), OPTIONS, TODAY)
+                self.assertEqual((turn.state.search.dates, turn.dropped), (None, ("I can only check dates in the next 60 days.",)))
+
+    def test_reset_and_other(self):
+        state = ChatState(ChatSearch(category="Cafe"))
+        self.assertEqual(apply_reading(state, Reading(intent="reset"), OPTIONS, TODAY), Turn(None, "reset", ()))
+        self.assertEqual(apply_reading(state, Reading(intent="other"), OPTIONS, TODAY), Turn(state, "other", ()))
+        self.assertEqual(apply_reading(None, Reading(intent="other"), OPTIONS, TODAY), Turn(ChatState(), "other", ()))
+
+    def test_render_results_with_notice_notes_and_summary(self):
+        turn = Turn(ChatState(ChatSearch(category="Cafe", area="BGC")), "results", ('The sheet has no area "Cebu".',))
+        expected = format_results(search(SPOTS, SpotQuery(categories=frozenset({"Cafe"}), area="BGC", dates=(TODAY,))))
+        self.assertEqual(render_turn(turn, SPOTS, TODAY, first=True), Screen(
+            "\n\n".join((NOTICE_TEXT, 'The sheet has no area "Cebu".', "Searching: Cafe · BGC", expected)),
+            ((Button("New search", NEW_SEARCH),),)))
+
+    def test_render_other_kinds_without_notice(self):
+        budgeted = ChatState(ChatSearch(budget=Decimal("300"), basis="per person"), pending="amount")
+        cases = [
+            (Turn(budgeted, "ask_amount", ()), "Under how much? Right now it's up to PHP 300 per person."),
+            (Turn(ChatState(ChatSearch(budget=Decimal("300")), pending="amount"), "ask_amount", ()), "Under how much? Right now it's up to PHP 300."),
+            (Turn(ChatState(pending="amount"), "ask_amount", ()), ASK_AMOUNT_TEXT),
+            (Turn(ChatState(pending="basis"), "ask_basis", ()), ASK_BASIS_TEXT),
+            (Turn(None, "reset", ()), RESET_TEXT),
+            (Turn(ChatState(), "other", ()), OTHER_TEXT),
+        ]
+        for turn, text in cases:
+            with self.subTest(kind=turn.kind, text=text):
+                self.assertEqual(render_turn(turn, SPOTS, TODAY, first=False), Screen(text, ()))
+
+    def test_build_prompt_carries_context_but_no_user_identity(self):
+        state = ChatState(ChatSearch(category="Cafe", budget=Decimal("300"), basis="per person"), pending="basis")
+        data = json.loads(build_prompt("what about Makati", state, OPTIONS, TODAY))
+        self.assertEqual(set(data), {"message", "today", "current_search", "pending_question", "categories", "areas", "tags"})
+        self.assertEqual((data["message"], data["today"], data["pending_question"]), ("what about Makati", "2026-12-10 (Thursday)", "basis"))
+        self.assertEqual((data["current_search"]["category"], data["current_search"]["budget"]), ("Cafe", "300"))
+        self.assertEqual((data["categories"], data["areas"], data["tags"]), (["Cafe", "Gift Shop"], ["BGC", "Makati"], ["coffee", "vinyl"]))
+        self.assertIn("on_date", SYSTEM_INSTRUCTION)
+        self.assertIn("YYYY-MM-DD", SYSTEM_INSTRUCTION)

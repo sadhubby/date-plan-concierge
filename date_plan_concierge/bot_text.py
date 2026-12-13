@@ -6,9 +6,30 @@ from .search import Match, SearchResult
 WELCOME_TEXT = "Hi! I help you find date spots in Metro Manila. What are you looking for?"
 EMPTY_TEXT = "No spot in the sheet matches that yet."
 UNAVAILABLE_TEXT = "The spot list is unavailable right now. Please try again later."
+NOTICE_TEXT = (
+    "Note: typed messages are read by Google's Gemini, which may use them to "
+    "improve its products and may have them reviewed by people. Please don't "
+    "type anything personal. This bot is for adults (18+)."
+)
+ASK_BASIS_TEXT = "Is that per person, per item or per group?"
+ASK_AMOUNT_TEXT = "Under how much?"
+RESET_TEXT = "Okay, starting fresh. What are you looking for?"
+OTHER_TEXT = (
+    'I can search the spot list for you. Try "cheap cafe in BGC", '
+    '"gifts near Rockwell" or "pop-ups this weekend", or tap /find.'
+)
+BUSY_TEXT = (
+    "Lots of people are typing right now, so I can't read typed messages for a "
+    "bit. Tap /find to search with buttons."
+)
+AI_DOWN_TEXT = "I can't read typed messages right now. Tap /find to search with buttons."
 HELP_TEXT = (
     "I help you find date spots in Metro Manila.\n"
-    "Use /find to start a search and pick from the buttons."
+    "Use /find to start a search and pick from the buttons, or just type a "
+    'request like "cheap cafe in BGC".\n\n'
+    "Typed messages are read by Google's Gemini, which may use them to improve "
+    "its products and may have them reviewed by people. Please don't type "
+    "anything personal. This bot is for adults (18+)."
 )
 FALLBACK_TEXT = "I only understand buttons and commands. Use /find to start a search."
 STALE_TEXT = "That button was out of date, so I'm starting your search again."
