@@ -336,6 +336,20 @@ class ConciergeTests(unittest.TestCase):
         run_benchmarks([gift], date(2026, 11, 30), input_fn=lambda _: next(answers), output_fn=output.append)
         self.assertIn("  No active gift shop explicitly located at Rockwell is recorded within PHP 800 on this basis.", output)
 
+    def test_bot_command_requires_token(self) -> None:
+        stderr = StringIO()
+        with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "  "}), patch("sys.stderr", stderr):
+            self.assertEqual(main(["bot"]), 2)
+        self.assertIn("TELEGRAM_BOT_TOKEN", stderr.getvalue())
+
+    def test_bot_command_runs_with_token_and_database(self) -> None:
+        with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "123:abc"}), \
+             patch("date_plan_concierge.telegram_bot.run") as run:
+            self.assertEqual(main(["bot", "--database", "x.sqlite3"]), 0)
+        token, database, today_fn = run.call_args.args
+        self.assertEqual((token, database), ("123:abc", Path("x.sqlite3")))
+        self.assertTrue(callable(today_fn))
+
 
 if __name__ == "__main__":
     unittest.main()
