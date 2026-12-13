@@ -139,24 +139,23 @@ def _run_chat_repl(database: Path) -> None:
     service = _build_chat(key)
     from .bot_text import UNAVAILABLE_TEXT
 
-    while True:
-        try:
-            line = input("> ")
-        except (EOFError, KeyboardInterrupt):
-            return
-        if not line.strip():
-            continue
-        try:
-            spots = load_spots_from_database(database)
-        except (OSError, sqlite3.Error, ValueError):
-            print(UNAVAILABLE_TEXT)
+    with asyncio.Runner() as runner:
+        while True:
+            try:
+                line = input("> ")
+            except (EOFError, KeyboardInterrupt):
+                return
+            if not line.strip():
+                continue
+            try:
+                spots = load_spots_from_database(database)
+            except (OSError, sqlite3.Error, ValueError):
+                print(UNAVAILABLE_TEXT)
+                print()
+                continue
+            screen = runner.run(service.reply(0, line, spots, _today_in_manila()))
+            print(screen.text)
             print()
-            continue
-        screen = asyncio.run(
-            service.reply(0, line, spots, _today_in_manila())
-        )
-        print(screen.text)
-        print()
 
 
 def main(argv: Sequence[str] | None = None) -> int:

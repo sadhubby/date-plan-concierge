@@ -25,7 +25,7 @@ from telegram.ext import (
 
 from . import repository
 from .bot_flow import NEW_SEARCH, Screen, handle_tap, start_screen
-from .bot_text import FALLBACK_TEXT, HELP_TEXT, UNAVAILABLE_TEXT
+from .bot_text import AI_DOWN_TEXT, FALLBACK_TEXT, HELP_TEXT, UNAVAILABLE_TEXT
 from .chat_service import ChatService
 from .models import Spot
 
@@ -128,9 +128,14 @@ class BotHandlers:
             logger.exception("Could not load the spot snapshot")
             await update.message.reply_text(UNAVAILABLE_TEXT, reply_markup=None)
             return
-        screen = await self._chat.reply(
-            update.effective_chat.id, update.message.text, spots, self._today_fn()
-        )
+        try:
+            screen = await self._chat.reply(
+                update.effective_chat.id, update.message.text, spots, self._today_fn()
+            )
+        except Exception:
+            logger.exception("Typed chat failed unexpectedly")
+            await update.message.reply_text(AI_DOWN_TEXT, reply_markup=None)
+            return
         await update.message.reply_text(screen.text, reply_markup=to_markup(screen))
 
 

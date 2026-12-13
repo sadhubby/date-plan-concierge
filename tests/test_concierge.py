@@ -1,5 +1,6 @@
 """Focused tests for CSV loading, matching rules, and benchmark output."""
 
+import asyncio
 import csv
 import os
 import sqlite3
@@ -420,6 +421,40 @@ class ConciergeTests(unittest.TestCase):
                 self.assertEqual(main(["chat", "--database", str(database)]), 0)
         self.assertIn(NOTICE_TEXT, stdout.getvalue())
         self.assertIn(OTHER_TEXT, stdout.getvalue())
+
+    def _chat_service(self, reader) -> ChatService:
+        return ChatService(
+            reader,
+            ChatMemory(),
+            RateLimits(per_minute=10, per_day=100, today_fn=lambda: date(2026, 12, 10)),
+        )
+
+    def test_chat_command_runs_every_line_on_one_event_loop(self) -> None:
+        loops = []
+
+        class LoopReader:
+            async def read(self, prompt: str) -> dict:
+                loops.append(asyncio.get_running_loop())
+                return {"intent": "other"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "spots.sqlite3"
+            replace_spots(database, [make_spot()])
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "gem"}, clear=True), \
+                 patch("date_plan_concierge.chat_service.build_chat_service",
+                       return_value=self._chat_service(LoopReader())), \
+                 patch("builtins.input", side_effect=["one", "two", EOFError]), \
+                 redirect_stdout(StringIO()):
+                self.assertEqual(main(["chat", "--database", str(database)]), 0)
+        self.assertEqual(len(loops), 2)
+        self.assertIs(loops[0], loops[1])
+
+    def test_chat_command_exits_zero_on_ctrl_c(self) -> None:
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "gem"}, clear=True), \
+             patch("date_plan_concierge.chat_service.build_chat_service"), \
+             patch("builtins.input", side_effect=KeyboardInterrupt), \
+             redirect_stdout(StringIO()):
+            self.assertEqual(main(["chat"]), 0)
 
     def test_chat_command_requires_gemini_key(self) -> None:
         stderr = StringIO()

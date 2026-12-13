@@ -20,7 +20,7 @@ from date_plan_concierge.bot_flow import (
     handle_tap,
     start_screen,
 )
-from date_plan_concierge.bot_text import FALLBACK_TEXT, HELP_TEXT, UNAVAILABLE_TEXT
+from date_plan_concierge.bot_text import AI_DOWN_TEXT, FALLBACK_TEXT, HELP_TEXT, UNAVAILABLE_TEXT
 from date_plan_concierge.repository import replace_spots
 from date_plan_concierge.telegram_bot import (
     BotHandlers,
@@ -252,6 +252,21 @@ class TypedChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             flat(kwargs["reply_markup"]), [[("New search", NEW_SEARCH)]]
         )
+
+    async def test_text_replies_ai_down_when_chat_raises(self):
+        chat = make_chat()
+        chat.reply.side_effect = RuntimeError("boom")
+        update = make_update()
+        update.effective_chat.id = 42
+        update.message.text = "secret words"
+        with self.assertLogs("date_plan_concierge.telegram_bot", "ERROR") as logs:
+            await BotHandlers(lambda: SPOTS, lambda: TODAY, chat).text(
+                update, MagicMock()
+            )
+        update.message.reply_text.assert_awaited_once_with(
+            AI_DOWN_TEXT, reply_markup=None
+        )
+        self.assertNotIn("secret words", logs.output[0])
 
     async def test_text_without_chat_keeps_fallback(self):
         update = make_update()

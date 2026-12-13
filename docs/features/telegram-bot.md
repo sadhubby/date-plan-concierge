@@ -8,8 +8,8 @@ Last Updated: 2026-12-14
 Step 2 of the roadmap: a Telegram bot that lets anyone find date spots
 from the shared Google Sheet by tapping buttons. It sits on top of the spot
 query layer (`docs/features/spot-query.md`): every search the bot runs is
-a `SpotQuery` passed to `search()`. Step 3 will add AI that turns free-text
-messages into a `SpotQuery`; this bot is the place that will plug in.
+a `SpotQuery` passed to `search()`. Step 3 added AI (see `ai-chat.md`) that turns free-text
+messages into a `SpotQuery`; typed messages plug into this bot.
 
 ## Intent
 
@@ -157,9 +157,9 @@ Bot: <results>
 
 - **Typed chats:** typed chats now keep a short in-memory search per chat
   (see `ai-chat.md`); `/start`, `/find` and `[New search]` clear it.
-- **Token redaction and clean startup errors:** `configure_logging(token)`
+- **Token redaction and clean startup errors:** `configure_logging(token, *secrets)`
   sets up INFO logging, keeps `httpx` at WARNING, and installs a formatter
-  on the root handlers that replaces the token with `[redacted]` in the
+  on the root handlers that replaces the token and any extra secrets (the Gemini key) with `[redacted]` in the
   fully formatted text, tracebacks included (PTB's own `telegram.ext`
   error records quote the token when Telegram rejects it). `run()` turns
   `InvalidToken` into `RuntimeError("Telegram rejected TELEGRAM_BOT_TOKEN;
