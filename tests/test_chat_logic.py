@@ -155,10 +155,6 @@ class ChatLogicReadingTests(unittest.TestCase):
         self.assertEqual(describe(ChatSearch(dates=(TODAY,)), TODAY), "Searching: anything")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 OPTIONS = sheet_options(SPOTS)
 
 
@@ -249,3 +245,32 @@ class ChatLogicTurnTests(unittest.TestCase):
         self.assertEqual((data["categories"], data["areas"], data["tags"]), (["Cafe", "Gift Shop"], ["BGC", "Makati"], ["coffee", "vinyl"]))
         self.assertIn("on_date", SYSTEM_INSTRUCTION)
         self.assertIn("YYYY-MM-DD", SYSTEM_INSTRUCTION)
+
+    def test_replace_with_only_unknown_tags_keeps_existing_tags(self):
+        state = ChatState(ChatSearch(tags=frozenset({"coffee"})))
+        turn = apply_reading(state, read(tags=("romantic",), tags_mode="replace"), OPTIONS, TODAY)
+        self.assertEqual(turn.state.search.tags, frozenset({"coffee"}))
+        self.assertEqual(turn.dropped, ('No spot in the sheet is tagged "romantic".',))
+
+    def test_first_results_reply_fits_telegram_limit(self):
+        spots = [make_spot(id=f"S{i}", name=f"Spot {i} " + "x" * 120, category="Cafe", area="BGC",
+                           location_detail="y" * 100) for i in range(30)]
+        long = "z" * 100
+        turn = Turn(ChatState(ChatSearch(category="Cafe")), "results",
+                    tuple(f'The sheet has no area "{long}".' for _ in range(3)))
+        text = render_turn(turn, spots, TODAY, first=True).text
+        self.assertIn("more that fit", text)
+        self.assertLessEqual(len(text), 4096)
+
+    def test_parse_reading_bounds_string_and_tag_lengths(self):
+        with self.assertRaises(ValueError):
+            parse_reading({"intent": "search", "landmark": "a" * 101})
+        with self.assertRaises(ValueError):
+            parse_reading({"intent": "search", "tags": [f"t{i}" for i in range(11)]})
+        with self.assertRaises(ValueError):
+            parse_reading({"intent": "search", "tags": ["a" * 101]})
+        parse_reading({"intent": "search", "landmark": "a" * 100})
+
+
+if __name__ == "__main__":
+    unittest.main()

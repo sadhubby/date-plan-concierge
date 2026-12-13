@@ -36,7 +36,7 @@ STALE_TEXT = "That button was out of date, so I'm starting your search again."
 
 # Telegram caps a message at 4,096 characters; spot blocks stop at this budget
 # so the "…and N more" line always fits after them.
-_TEXT_BUDGET = 3800
+TEXT_BUDGET = 3800
 
 
 def _format_spot(match: Match, prefix: str) -> str:
@@ -53,10 +53,12 @@ def _format_spot(match: Match, prefix: str) -> str:
     return "\n".join(lines)
 
 
-def format_results(result: SearchResult, limit: int = 10) -> str:
+def format_results(
+    result: SearchResult, limit: int = 10, *, budget: int = TEXT_BUDGET
+) -> str:
     """Render a search result as message text, capped at ``limit`` spots.
 
-    Spot blocks also stop before the text would pass ``_TEXT_BUDGET``
+    Spot blocks also stop before the text would pass ``budget``
     characters; every spot left out is counted in the final line.
     """
     if not result.matches and not result.needs_check:
@@ -73,7 +75,7 @@ def format_results(result: SearchResult, limit: int = 10) -> str:
     for match, prefix in candidates:
         block = _format_spot(match, prefix)
         added = len(block) + (2 if blocks else 0)
-        if length + added > _TEXT_BUDGET:
+        if length + added > budget:
             break
         blocks.append(block)
         length += added
