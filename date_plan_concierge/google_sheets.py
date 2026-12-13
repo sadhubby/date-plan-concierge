@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from google.auth import default
-from google.auth.exceptions import DefaultCredentialsError
+from google.auth.exceptions import DefaultCredentialsError, RefreshError
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
@@ -78,6 +78,12 @@ def load_spots_from_sheet(
             )
             .execute()
         )
+    except RefreshError as error:
+        raise RuntimeError(
+            "Your Google login has expired or was revoked. Sign in again with "
+            "`gcloud auth application-default login` (see README), or use a "
+            "service-account key via GOOGLE_APPLICATION_CREDENTIALS."
+        ) from error
     except HttpError as error:
         status = getattr(error, "status_code", "unknown")
         raise RuntimeError(
