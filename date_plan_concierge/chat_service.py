@@ -128,12 +128,13 @@ class ChatService:
             text = await self._writer.write(
                 build_writer_prompt(message, turn.kind, about, result, today)
             )
-        except (ReaderUnavailable, OSError) as exc:
-            # Log only the short reason: never the message, prompt or reply.
+            return clean_line(text)
+        except Exception as exc:
+            # Nothing here may cost the user their results. Log only the
+            # short reason: never the message, prompt or reply.
             reason = exc if isinstance(exc, ReaderUnavailable) else type(exc).__name__
             logger.warning("Chat writer unavailable: %s", reason)
             return None
-        return clean_line(text)
 
     def forget(self, chat_id: int) -> None:
         try:

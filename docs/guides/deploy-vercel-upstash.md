@@ -197,7 +197,7 @@ settings in `.env`.
 ## 10. Limits and caveats
 
 - **Upstash free tier:** about 500,000 commands a month. One typed message
-  uses roughly 10, a button tap a few, and the sync about 1,500 a month.
+  uses roughly 20, a button tap a few, and the sync about 1,500 a month.
   These numbers have changed before; check the database page in Upstash.
 - **GitHub Actions:** free for public repositories. Scheduled runs can
   start late when GitHub is busy. GitHub **turns the schedule off after 60

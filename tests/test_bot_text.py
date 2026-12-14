@@ -189,3 +189,10 @@ class HtmlFormatTests(unittest.TestCase):
             if name.isupper() and isinstance(value, str):
                 with self.subTest(name=name):
                     self.assertFalse(set(value) & set("<>&"))
+
+
+class MapLinkValidationTests(unittest.TestCase):
+    def test_map_link_with_spaces_or_no_host_is_ignored(self):
+        for bad in ("https://maps.app.goo.gl/x (2nd branch)", "https://", "http:///path"):
+            with self.subTest(bad=bad):
+                self.assertNotIn("<a ", format_results(SearchResult((match(make_spot(map_link=bad)),), ())))

@@ -123,7 +123,8 @@ Telegram ──webhook (secret token)──▶ Vercel function ──▶ same ha
 
 - **Chat state:** the same `ChatState` per chat, stored with a 30-minute
   expiry (refreshed on each typed message that reaches Gemini, as today).
-- **Rate limits:** the same numbers: 20 per chat per hour, 10 per minute
+- **Rate limits:** the same numbers: 40 Gemini calls per chat per hour
+  (raised from 20 by `conversational-replies.md`), 10 per minute
   and 200 per day for the whole bot, with the day in Asia/Manila time.
   - *(Claude's call)* Use fixed windows (hour, minute, day buckets with
     atomic increments and expiry) instead of today's sliding windows.
@@ -153,8 +154,9 @@ Telegram ──webhook (secret token)──▶ Vercel function ──▶ same ha
     calling Gemini.
   - If the chat state can't be saved after a reply, the reply still goes
     out and the failure is logged without message text.
-- The Upstash free tier is 500,000 commands a month. At roughly 10 commands
-  per typed message, that's about 50,000 messages a month.
+- The Upstash free tier is 500,000 commands a month. At roughly 20 commands
+  per typed message (two Gemini calls, each checked against the limits),
+  that's about 25,000 messages a month.
   - *(Claude's call)* No extra budgeting beyond keeping commands per update
     small.
   - If the allowance runs out, the bot fails safely: it replies "can't read

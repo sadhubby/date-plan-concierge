@@ -1,7 +1,8 @@
 """Pure logic for typed chat: validating the model's reading and building searches.
 
-The model never writes text users see; it only returns a structured ``Reading``
-that this module validates. No network, file or logging happens here.
+The reading model returns a structured ``Reading`` that this module
+validates; the only model-written text users see is the short line from
+``chat_reply``, placed by ``render_turn``. No network, file or logging here.
 """
 
 import json
@@ -367,6 +368,10 @@ def apply_reading(
         fields.update(
             budget=None, basis=None, inclusive=True, budget_min=None, min_inclusive=True
         )
+        if reading.amount is not None or reading.min_amount is not None:
+            # A fresh budget replaces the amounts; the basis carries over
+            # unless the message gives a new one.
+            fields["basis"] = current.basis
     if "dates" in reading.clear:
         fields["dates"] = None
     for name in ("category", "area", "landmark"):

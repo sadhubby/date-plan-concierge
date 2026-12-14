@@ -77,6 +77,8 @@ SQLite connection after each load.
 - A listing is a definite price match when its maximum is within budget. A
   range crossing the budget is a possible match.
 - “Under” is exclusive: a value equal to the budget does not match.
+- A search may also set a minimum ("above 500" exclusive, "at least 500"
+  inclusive); see `docs/features/spot-query.md` for the range rules.
 - “Near Rockwell” is only asserted when `Rockwell` appears in the listing name,
   location detail, or address. No distance is inferred.
 - Pop-ups must be active and have recorded start and end dates that cover the
@@ -85,7 +87,8 @@ SQLite connection after each load.
 
 ## CSV contract
 
-Both data sources must include the 18 headers from the `Spot` tab. Blank rows
+Both data sources must include the 18 headers from the `Spot` tab; an
+optional `map_link` column may follow them. Blank rows
 are ignored. A listing requires an ID and name; invalid numbers, dates,
 checkboxes, or reversed price ranges are reported as input errors.
 

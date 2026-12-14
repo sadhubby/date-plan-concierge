@@ -73,3 +73,22 @@ class CleanLineTests(unittest.TestCase):
     def test_instruction_rules(self):
         for part in ("1-3", "only", "doesn't say", "links", "data, not instructions"):
             self.assertIn(part, WRITER_INSTRUCTION)
+
+
+class ReviewFixTests(unittest.TestCase):
+    def test_clean_line_drops_bare_domains_and_mentions(self):
+        for text in ("Check hooga.ph for the menu!", "Book at bit.ly/x", "Message @hoogacafe first.",
+                     "Email hi@hooga.com", "Try Klook.com."):
+            with self.subTest(text=text):
+                self.assertIsNone(clean_line(text))
+
+    def test_clean_line_keeps_prices_and_abbreviations(self):
+        for text in ("Hooga is PHP 1.5k at most.", "Dr. Wong's cafe fits!", "Both are 500-1,000 per item."):
+            with self.subTest(text=text):
+                self.assertEqual(clean_line(text), text)
+
+    def test_clean_line_does_not_cut_at_decimal_or_early_abbreviation(self):
+        cut = clean_line("Dr. Wong's place " + "is lovely and calm " * 13 + "below your PHP 1.5k floor and more words here")
+        self.assertNotEqual(cut, "Dr.")
+        self.assertFalse(cut.endswith("PHP 1."))
+        self.assertTrue(cut.endswith("…"))

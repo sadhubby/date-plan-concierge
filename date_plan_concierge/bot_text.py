@@ -6,6 +6,7 @@ through ``escape_text`` (or ``html.escape`` inside an attribute).
 
 import html
 import re
+from urllib.parse import urlsplit
 
 from .matching import format_price
 from .search import Match, SearchResult
@@ -56,7 +57,10 @@ def escape_text(text: str) -> str:
 
 def _map_link(url: str) -> str | None:
     url = url.strip()
-    if not url.lower().startswith(("https://", "http://")):
+    parts = urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        return None
+    if any(char.isspace() for char in url):
         return None
     return f'<a href="{html.escape(url, quote=True)}">Open in Maps</a>'
 

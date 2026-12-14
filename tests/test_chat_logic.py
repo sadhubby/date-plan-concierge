@@ -443,3 +443,17 @@ class RenderLineTests(unittest.TestCase):
     def test_line_ignored_for_fixed_kinds(self):
         turn = Turn(ChatState(pending="basis"), "ask_basis", ())
         self.assertEqual(render_turn(turn, SPOTS, TODAY, first=False, line="x").text, ASK_BASIS_TEXT)
+
+
+class FreshBudgetTests(unittest.TestCase):
+    def test_fresh_budget_keeps_basis_unless_restated(self):
+        state = ChatState(ChatSearch(budget=Decimal("1000"), budget_min=Decimal("500"), basis="per item"))
+        turn = apply_reading(state, read(clear=frozenset({"budget"}), amount=Decimal("500")), OPTIONS, TODAY)
+        self.assertEqual(turn.kind, "results")
+        self.assertEqual((turn.state.search.budget, turn.state.search.budget_min, turn.state.search.basis),
+                         (Decimal("500"), None, "per item"))
+
+    def test_clearing_budget_alone_still_clears_basis(self):
+        state = ChatState(ChatSearch(budget=Decimal("1000"), basis="per item"))
+        turn = apply_reading(state, read(clear=frozenset({"budget"})), OPTIONS, TODAY)
+        self.assertIsNone(turn.state.search.basis)

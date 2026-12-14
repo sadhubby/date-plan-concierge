@@ -6,6 +6,7 @@ escaped when the reply is rendered.
 """
 
 import json
+import re
 from datetime import date
 
 from .bot_text import shown_candidates
@@ -15,6 +16,12 @@ from .search import SearchResult
 
 MAX_LINE = 300
 _LINK_MARKERS = ("http", "www.", "t.me")
+# Telegram makes bare domains ("hooga.ph", "bit.ly/x") and @mentions
+# clickable by itself, so a line holding one is dropped.
+_DOMAIN = re.compile(r"\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b", re.IGNORECASE)
+_MENTION = re.compile(r"@\w{4,}")
+# A sentence ends at . ! or ? followed by a space (not "1.5k").
+_SENTENCE_END = re.compile(r"[.!?](?=\s)")
 
 WRITER_INSTRUCTION = """\
 You write the short opening line of a reply from a date-spot search bot for Metro Manila. The bot shows its list of spots itself, below your line.
@@ -88,11 +95,15 @@ def clean_line(text: object) -> str | None:
     lowered = text.lower()
     if not text or any(marker in lowered for marker in _LINK_MARKERS):
         return None
+    if _DOMAIN.search(text) or _MENTION.search(text):
+        return None
     if len(text) <= MAX_LINE:
         return text
-    window = text[:MAX_LINE]
-    sentence_end = max(window.rfind(mark) for mark in ".!?")
-    if sentence_end > 0:
-        return window[: sentence_end + 1]
+    window = text[: MAX_LINE + 1]
+    # Only a sentence end past the first third, so "Dr." alone never wins.
+    ends = [m.start() for m in _SENTENCE_END.finditer(window) if m.start() >= MAX_LINE // 3]
+    if ends:
+        return window[: ends[-1] + 1]
+    window = window[:MAX_LINE]
     space = window.rfind(" ")
     return (window[:space] if space > 0 else window).rstrip() + "…"

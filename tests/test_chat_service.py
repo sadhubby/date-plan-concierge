@@ -303,3 +303,24 @@ class BuildChatServiceTests(unittest.TestCase):
             service = build_chat_service("key", DEFAULT_GEMINI_MODEL, 5, 50, lambda: TODAY)
         writer.assert_called_once_with("key", DEFAULT_GEMINI_MODEL)
         self.assertIs(service._writer, writer.return_value)
+
+
+class BrokenLimits:
+    def __init__(self):
+        self.calls = 0
+
+    def try_acquire(self, chat_id):
+        self.calls += 1
+        if self.calls > 1:
+            raise ValueError("bad counter")
+        return True
+
+
+class WriterUnexpectedErrorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unexpected_writer_error_keeps_results(self):
+        service = ChatService(FakeReader({"intent": "search", "category": "Cafe"}), ChatMemory(clock=lambda: 0.0),
+                              BrokenLimits(), FakeWriter())
+        with self.assertLogs("date_plan_concierge.chat_service", "WARNING") as logs:
+            reply = await service.reply(1, "cafes", SPOTS, TODAY)
+        self.assertIn("<i>Searching: Cafe</i>", reply.text)
+        self.assertEqual(logs.output, ["WARNING:date_plan_concierge.chat_service:Chat writer unavailable: ValueError"])

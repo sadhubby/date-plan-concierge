@@ -151,7 +151,9 @@ Bot: Okay, starting fresh. What are you looking for?
   allowlist, since the owner wants the bot open to others.)*
 - Gemini errors of any kind (missing key, rate limit, timeout, bad output)
   give the same "I can't read typed messages right now, tap /find" reply and
-  are logged without message text. A Gemini call times out after 15 seconds.
+  are logged without message text. Reading a message times out after 15 seconds; writing the reply line
+  after 10 (see `conversational-replies.md`, where a failed line is simply
+  left out).
 
 ## Technical specs
 
