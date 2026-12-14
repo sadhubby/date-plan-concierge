@@ -121,3 +121,15 @@ class CodecMapLinkTests(unittest.TestCase):
         data["surprise"] = "x"
         with self.assertRaises(ValueError):
             spot_from_dict(data)
+
+
+class CodecShownTests(unittest.TestCase):
+    def test_state_round_trips_shown(self):
+        state = ChatState(ChatSearch(budget=Decimal("800")), pending="basis",
+                          shown=ChatSearch(category="Cafe", budget_min=Decimal("500"), basis="per item"))
+        self.assertEqual(state_from_dict(json.loads(json.dumps(state_to_dict(state)))), state)
+
+    def test_old_state_without_shown_loads(self):
+        data = state_to_dict(ChatState(ChatSearch(category="Cafe")))
+        del data["shown"]
+        self.assertIsNone(state_from_dict(data).shown)

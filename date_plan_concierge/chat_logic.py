@@ -16,6 +16,7 @@ from .bot_text import (
     ASK_BASIS_TEXT,
     NOTICE_TEXT,
     OTHER_TEXT,
+    QUESTION_DOWN_TEXT,
     RESET_TEXT,
     TEXT_BUDGET,
     escape_text,
@@ -27,7 +28,7 @@ from .search import SpotQuery, search as run_search
 
 BASES = ("per person", "per item", "per group")
 
-_INTENTS = ("search", "reset", "other")
+_INTENTS = ("search", "reset", "other", "question")
 _TAGS_MODES = ("add", "replace")
 _CLEAR_FIELDS = ("category", "area", "landmark", "tags", "budget", "dates")
 _COMPARISONS = ("under", "up_to")
@@ -57,10 +58,15 @@ class ChatSearch:
 
 @dataclass(frozen=True)
 class ChatState:
-    """A chat's search plus what the bot is waiting for (``basis`` or ``amount``)."""
+    """A chat's search plus what the bot is waiting for (``basis`` or ``amount``).
+
+    ``shown`` is the search behind the last results reply, which questions
+    are about; ``search`` may have moved on while a clarification is pending.
+    """
 
     search: ChatSearch = ChatSearch()
     pending: str | None = None
+    shown: ChatSearch | None = None
 
 
 @dataclass(frozen=True)
@@ -326,8 +332,9 @@ def describe(search: ChatSearch, today: date) -> str:
 class Turn:
     """The outcome of one message: new memory, reply kind and dropped notes.
 
-    ``kind`` is ``results``, ``ask_basis``, ``ask_amount``, ``reset`` or
-    ``other``; a ``state`` of ``None`` means the memory is cleared.
+    ``kind`` is ``results``, ``ask_basis``, ``ask_amount``, ``reset``,
+    ``other`` or ``question``; a ``state`` of ``None`` means the memory is
+    cleared.
     """
 
     state: ChatState | None
@@ -349,8 +356,8 @@ def apply_reading(
     """Merge a reading into the chat's memory and decide how to reply."""
     if reading.intent == "reset":
         return Turn(None, "reset", ())
-    if reading.intent == "other":
-        return Turn(state or ChatState(), "other", ())
+    if reading.intent in ("other", "question"):
+        return Turn(state or ChatState(), reading.intent, ())
 
     current = state.search if state else ChatSearch()
     dropped: list[str] = []
@@ -420,13 +427,34 @@ def apply_reading(
         kind, pending = "ask_basis", "basis"
     else:
         kind, pending = "results", None
-    return Turn(ChatState(merged, pending), kind, tuple(dropped))
+    shown = merged if kind == "results" else (state.shown if state else None)
+    return Turn(ChatState(merged, pending, shown), kind, tuple(dropped))
+
+
+def turn_search(turn: Turn) -> ChatSearch | None:
+    """The search whose results a reply is about, if any."""
+    if turn.state is None:
+        return None
+    if turn.kind == "results":
+        return turn.state.search
+    if turn.kind == "question":
+        return turn.state.shown
+    return None
 
 
 def render_turn(
-    turn: Turn, spots: Sequence[Spot], today: date, *, first: bool
+    turn: Turn,
+    spots: Sequence[Spot],
+    today: date,
+    *,
+    first: bool,
+    line: str | None = None,
 ) -> Screen:
-    """Build the reply for a turn from fixed bot text; the model writes none."""
+    """Build the reply for a turn.
+
+    ``line`` is Gemini's short reply, plain text, escaped here; every other
+    sentence is fixed bot text and results come from ``format_results``.
+    """
     parts: list[str] = [NOTICE_TEXT] if first else []
     parts.extend(escape_text(note) for note in turn.dropped)
     buttons: tuple[tuple[Button, ...], ...] = ()
@@ -446,6 +474,13 @@ def render_turn(
         parts.append(text)
     elif turn.kind == "reset":
         parts.append(RESET_TEXT)
+    elif turn.kind == "question":
+        if line:
+            parts.append(escape_text(line))
+        elif turn.state is not None and turn.state.shown is not None:
+            parts.append(QUESTION_DOWN_TEXT)
+        else:
+            parts.append(OTHER_TEXT)
     else:
         parts.append(OTHER_TEXT)
     return Screen("\n\n".join(parts), buttons)
@@ -460,7 +495,7 @@ You are given JSON with: message (what the user typed), today, current_search (t
 
 Your output describes CHANGES to current_search, not the whole search.
 - Fields the message does not mention: use null, or omit them. Never repeat current_search values.
-- intent: "search" for any request about spots, including answers to the pending question or changes to the current search. "reset" for "start over" or "never mind". "other" for anything that is not a spot request (greetings, questions about you, chit-chat).
+- intent: "search" for any request about spots, including answers to the pending question or changes to the current search. "reset" for "start over" or "never mind". "question" for a question about the spots already shown that changes nothing in the search ("why is X there?", "which is cheapest?", "is it indoors?"); leave every other field empty. "other" for anything that is not a spot request (greetings, thanks, questions about you, chit-chat).
 - category, area, tags: copy the exact value from the lists categories, areas and tags. If nothing in the list fits, still give the user's own word.
 - landmark: a named place the user wants to be near, as typed.
 - tags_mode: "add" adds tags to the current ones; "replace" swaps them, use it when the user changes their mind about the kind of spot.

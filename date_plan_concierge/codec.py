@@ -94,53 +94,63 @@ def spot_from_dict(data: Mapping) -> Spot:
     return Spot(**values)
 
 
-def state_to_dict(state: ChatState) -> dict:
-    search = state.search
+def _search_to_dict(search: ChatSearch) -> dict:
     return {
-        "search": {
-            "category": search.category,
-            "area": search.area,
-            "landmark": search.landmark,
-            "tags": sorted(search.tags),
-            "popups": search.popups,
-            "dates": None
-            if search.dates is None
-            else [day.isoformat() for day in search.dates],
-            "budget": None if search.budget is None else str(search.budget),
-            "basis": search.basis,
-            "inclusive": search.inclusive,
-            "budget_min": None if search.budget_min is None else str(search.budget_min),
-            "min_inclusive": search.min_inclusive,
-        },
-        "pending": state.pending,
+        "category": search.category,
+        "area": search.area,
+        "landmark": search.landmark,
+        "tags": sorted(search.tags),
+        "popups": search.popups,
+        "dates": None
+        if search.dates is None
+        else [day.isoformat() for day in search.dates],
+        "budget": None if search.budget is None else str(search.budget),
+        "basis": search.basis,
+        "inclusive": search.inclusive,
+        "budget_min": None if search.budget_min is None else str(search.budget_min),
+        "min_inclusive": search.min_inclusive,
     }
 
 
-def state_from_dict(data: Mapping) -> ChatState:
-    data = _require_mapping(data, "state")
-    search = _require_mapping(data.get("search"), "search")
+def _search_from_dict(data: object) -> ChatSearch:
+    search = _require_mapping(data, "search")
     tags = search.get("tags")
     if not isinstance(tags, list):
         raise ValueError("tags must be a list")
     dates = search.get("dates")
     if dates is not None and not isinstance(dates, list):
         raise ValueError("dates must be a list or null")
+    return ChatSearch(
+        category=_optional_text(search.get("category")),
+        area=_optional_text(search.get("area")),
+        landmark=_optional_text(search.get("landmark")),
+        tags=frozenset(_text(tag) for tag in tags),
+        popups=_bool(search.get("popups")),
+        dates=None if dates is None else tuple(_date(day) for day in dates),
+        budget=_decimal(search.get("budget")),
+        basis=_optional_text(search.get("basis")),
+        inclusive=_bool(search.get("inclusive")),
+        # Saved before price ranges existed: no minimum.
+        budget_min=_decimal(search.get("budget_min")),
+        min_inclusive=_bool(search.get("min_inclusive", True)),
+    )
+
+
+def state_to_dict(state: ChatState) -> dict:
+    return {
+        "search": _search_to_dict(state.search),
+        "pending": state.pending,
+        "shown": None if state.shown is None else _search_to_dict(state.shown),
+    }
+
+
+def state_from_dict(data: Mapping) -> ChatState:
+    data = _require_mapping(data, "state")
+    shown = data.get("shown")  # absent in states saved before it existed
     return ChatState(
-        ChatSearch(
-            category=_optional_text(search.get("category")),
-            area=_optional_text(search.get("area")),
-            landmark=_optional_text(search.get("landmark")),
-            tags=frozenset(_text(tag) for tag in tags),
-            popups=_bool(search.get("popups")),
-            dates=None if dates is None else tuple(_date(day) for day in dates),
-            budget=_decimal(search.get("budget")),
-            basis=_optional_text(search.get("basis")),
-            inclusive=_bool(search.get("inclusive")),
-            # Saved before price ranges existed: no minimum.
-            budget_min=_decimal(search.get("budget_min")),
-            min_inclusive=_bool(search.get("min_inclusive", True)),
-        ),
+        _search_from_dict(data.get("search")),
         pending=_optional_text(data.get("pending")),
+        shown=None if shown is None else _search_from_dict(shown),
     )
 
 

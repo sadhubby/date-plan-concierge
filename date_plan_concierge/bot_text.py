@@ -25,6 +25,10 @@ OTHER_TEXT = (
     'I can search the spot list for you. Try "cheap cafe in BGC", '
     '"gifts near Rockwell" or "pop-ups this weekend", or tap /find.'
 )
+QUESTION_DOWN_TEXT = (
+    "I can't answer questions right now. Your search is still saved, so type a "
+    "change or tap /find."
+)
 BUSY_TEXT = (
     "I can't read more typed messages right now. Tap /find to search with buttons."
 )
