@@ -60,7 +60,7 @@ class UpstashRateLimits:
     def __init__(
         self,
         client: UpstashClient,
-        per_chat_per_hour: int = 20,
+        per_chat_per_hour: int = 40,
         per_minute: int = 10,
         per_day: int = 200,
         clock: Callable[[], float] = time.time,

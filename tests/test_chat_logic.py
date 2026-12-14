@@ -419,3 +419,27 @@ class QuestionTests(unittest.TestCase):
     def test_instruction_defines_question(self):
         self.assertIn('"question"', SYSTEM_INSTRUCTION)
         self.assertIn("why is", SYSTEM_INSTRUCTION)
+
+
+class RenderLineTests(unittest.TestCase):
+    def test_render_results_with_line(self):
+        turn = Turn(ChatState(ChatSearch(category="Cafe")), "results", ('The sheet has no area "Cebu".',))
+        screen = render_turn(turn, SPOTS, TODAY, first=True, line="Two cafes for you!")
+        expected = format_results(search(SPOTS, SpotQuery(categories=frozenset({"Cafe"}), dates=(TODAY,))))
+        self.assertEqual(screen.text, "\n\n".join((
+            NOTICE_TEXT, 'The sheet has no area "Cebu".', "Two cafes for you!",
+            "<i>Searching: Cafe</i>", expected)))
+        self.assertEqual(screen.buttons, ((Button("New search", NEW_SEARCH),),))
+
+    def test_render_line_is_escaped(self):
+        turn = Turn(ChatState(ChatSearch()), "results", ())
+        text = render_turn(turn, SPOTS, TODAY, first=False, line="<a href='x'>y</a> & z").text
+        self.assertTrue(text.startswith("&lt;a href='x'&gt;y&lt;/a&gt; &amp; z\n\n<i>Searching"))
+
+    def test_render_other_with_line(self):
+        self.assertEqual(render_turn(Turn(ChatState(), "other", ()), SPOTS, TODAY, first=False, line="Hi there!"),
+                         Screen("Hi there!", ()))
+
+    def test_line_ignored_for_fixed_kinds(self):
+        turn = Turn(ChatState(pending="basis"), "ask_basis", ())
+        self.assertEqual(render_turn(turn, SPOTS, TODAY, first=False, line="x").text, ASK_BASIS_TEXT)

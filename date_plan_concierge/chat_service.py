@@ -10,19 +10,33 @@ from .bot_flow import Screen
 from .bot_text import AI_DOWN_TEXT, BUSY_TEXT
 from .chat_logic import (
     ChatState,
+    Turn,
     apply_reading,
     build_prompt,
     parse_reading,
     render_turn,
     sheet_options,
+    to_query,
+    turn_search,
 )
 from .chat_memory import ChatMemory, RateLimits
-from .gemini_reader import GeminiReader, MessageReader, ReaderUnavailable
+from .chat_reply import build_writer_prompt, clean_line
+from .gemini_reader import (
+    GeminiReader,
+    GeminiWriter,
+    MessageReader,
+    ReaderUnavailable,
+    ReplyWriter,
+)
 from .models import Spot
+from .search import search
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 logger = logging.getLogger(__name__)
+
+# Reply kinds that get Gemini's line; questions to the user stay fixed text.
+_WRITTEN_KINDS = ("results", "question", "other")
 
 
 class ChatStore(Protocol):
@@ -37,9 +51,14 @@ class Limiter(Protocol):
 
 class ChatService:
     def __init__(
-        self, reader: MessageReader, memory: ChatStore, limits: Limiter
+        self,
+        reader: MessageReader,
+        memory: ChatStore,
+        limits: Limiter,
+        writer: ReplyWriter | None = None,
     ) -> None:
         self._reader = reader
+        self._writer = writer
         self._memory = memory
         self._limits = limits
         # chat_id -> [lock, users]; an entry exists only while someone holds
@@ -87,7 +106,34 @@ class ChatService:
         except OSError as exc:
             # The reply is still worth sending; the chat just won't remember it.
             logger.warning("Could not save chat state: %s", type(exc).__name__)
-        return render_turn(turn, spots, today, first=state is None)
+        line = None
+        if self._writer is not None and turn.kind in _WRITTEN_KINDS:
+            line = await self._line(chat_id, message, turn, spots, today)
+        return render_turn(turn, spots, today, first=state is None, line=line)
+
+    async def _line(
+        self,
+        chat_id: int,
+        message: str,
+        turn: Turn,
+        spots: Sequence[Spot],
+        today: date,
+    ) -> str | None:
+        """Gemini's line for this reply, or ``None``; the reply works without it."""
+        about = turn_search(turn)
+        result = search(spots, to_query(about, today)) if about is not None else None
+        try:
+            if not self._limits.try_acquire(chat_id):
+                return None
+            text = await self._writer.write(
+                build_writer_prompt(message, turn.kind, about, result, today)
+            )
+        except (ReaderUnavailable, OSError) as exc:
+            # Log only the short reason: never the message, prompt or reply.
+            reason = exc if isinstance(exc, ReaderUnavailable) else type(exc).__name__
+            logger.warning("Chat writer unavailable: %s", reason)
+            return None
+        return clean_line(text)
 
     def forget(self, chat_id: int) -> None:
         try:
@@ -107,4 +153,5 @@ def build_chat_service(
         GeminiReader(api_key, model),
         ChatMemory(),
         RateLimits(per_minute=per_minute, per_day=per_day, today_fn=today_fn),
+        GeminiWriter(api_key, model),
     )

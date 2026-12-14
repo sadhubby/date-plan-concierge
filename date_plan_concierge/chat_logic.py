@@ -460,6 +460,8 @@ def render_turn(
     buttons: tuple[tuple[Button, ...], ...] = ()
     search = turn.state.search if turn.state else ChatSearch()
     if turn.kind == "results":
+        if line:
+            parts.append(escape_text(line))
         parts.append(f"<i>{escape_text(describe(search, today))}</i>")
         prefix = "\n\n".join(parts) + "\n\n"
         result = run_search(spots, to_query(search, today))
@@ -474,13 +476,14 @@ def render_turn(
         parts.append(text)
     elif turn.kind == "reset":
         parts.append(RESET_TEXT)
-    elif turn.kind == "question":
-        if line:
-            parts.append(escape_text(line))
-        elif turn.state is not None and turn.state.shown is not None:
-            parts.append(QUESTION_DOWN_TEXT)
-        else:
-            parts.append(OTHER_TEXT)
+    elif line:
+        parts.append(escape_text(line))
+    elif (
+        turn.kind == "question"
+        and turn.state is not None
+        and turn.state.shown is not None
+    ):
+        parts.append(QUESTION_DOWN_TEXT)
     else:
         parts.append(OTHER_TEXT)
     return Screen("\n\n".join(parts), buttons)
