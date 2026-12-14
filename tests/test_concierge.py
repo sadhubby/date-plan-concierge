@@ -11,7 +11,9 @@ from decimal import Decimal
 from io import StringIO
 from pathlib import Path
 from typing import Mapping
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+from google.auth.exceptions import RefreshError
 
 from date_plan_concierge.benchmarks import run_benchmarks
 from date_plan_concierge.cli import load_env_file, main
@@ -350,6 +352,25 @@ class ConciergeTests(unittest.TestCase):
         token, database, today_fn = run.call_args.args
         self.assertEqual((token, database), ("123:abc", Path("x.sqlite3")))
         self.assertTrue(callable(today_fn))
+
+    def test_sync_with_expired_google_login_prints_one_line_error(self) -> None:
+        service = MagicMock()
+        service.spreadsheets().values().get().execute.side_effect = RefreshError(
+            "invalid_grant: Token has been expired or revoked.",
+            {"error": "invalid_grant"},
+        )
+        stderr = StringIO()
+        with tempfile.TemporaryDirectory() as directory, \
+             patch("date_plan_concierge.google_sheets._build_service", return_value=service), \
+             patch("sys.stderr", stderr):
+            database = Path(directory) / "spots.sqlite3"
+            exit_code = main(["sync", "--spreadsheet-id", "sheet-id", "--database", str(database)])
+            self.assertFalse(database.exists())
+        self.assertEqual(exit_code, 2)
+        message = stderr.getvalue()
+        self.assertEqual(message.count("\n"), 1)
+        self.assertIn("Google login has expired or was revoked", message)
+        self.assertIn("gcloud auth application-default login", message)
 
     def test_env_file_fills_unset_variables_without_overriding(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
