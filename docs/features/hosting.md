@@ -1,6 +1,6 @@
 # Hosting the Telegram Bot
 
-Status: Draft (awaiting owner approval)
+Status: Complete
 Last Updated: 2026-12-14
 
 ## Overview
@@ -203,7 +203,7 @@ token, the Gemini key and the Upstash token.
 
 ## Setup guide (owner, once)
 
-The builder writes a guide in `docs/guides/` covering:
+Written as [docs/guides/deploy-vercel-upstash.md](../guides/deploy-vercel-upstash.md). It covers:
 
 1. The service account and sharing the sheet (bot's Google account).
 2. Upstash: sign in with the bot's Google account, create a free Redis

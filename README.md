@@ -61,9 +61,9 @@ them automatically. Do not commit the OAuth JSON or ADC credentials. If
 `GOOGLE_APPLICATION_CREDENTIALS` is set, it takes precedence over the local ADC
 login; unset it when you intend to use these personal-account credentials.
 
-The app requests only the `spreadsheets.readonly` scope. The service-account
-method remains an option for a future hosted bot, but is unnecessary for this
-personal local test.
+The app requests only the `spreadsheets.readonly` scope. The online bot's
+scheduled sync uses a service account instead (see "Running online"); a
+personal login is enough for local use.
 
 ## Typed requests with Gemini
 
@@ -137,6 +137,29 @@ People can reach the bot only while this process runs. Stop it with Ctrl+C.
 
 For more details, see the [local prototype guide](docs/guides/run-local-prototype.md)
 and [architecture notes](docs/architecture/local-prototype.md).
+
+## Running online
+
+The bot can run on Vercel (free, no credit card), with Upstash holding the
+spot list and chat state and a GitHub Actions workflow copying the sheet
+every 30 minutes. Follow
+[docs/guides/deploy-vercel-upstash.md](docs/guides/deploy-vercel-upstash.md) once to set it up.
+
+Two commands support it:
+
+```sh
+# Copy the sheet into Upstash (needs UPSTASH_REDIS_REST_URL and
+# UPSTASH_REDIS_REST_TOKEN); plain `sync` still writes local SQLite.
+python -m date_plan_concierge sync --to upstash
+
+# Point Telegram at the deployment (needs TELEGRAM_WEBHOOK_SECRET, the same
+# value as on Vercel), check it, or remove it to run `bot` locally again.
+python -m date_plan_concierge webhook set https://<project>.vercel.app/api/telegram
+python -m date_plan_concierge webhook info
+python -m date_plan_concierge webhook delete
+```
+
+Telegram delivers to the webhook or to a local `bot` process, not both.
 
 ## Tests
 
