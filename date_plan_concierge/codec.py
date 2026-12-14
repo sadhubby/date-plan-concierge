@@ -104,6 +104,8 @@ def state_to_dict(state: ChatState) -> dict:
             "budget": None if search.budget is None else str(search.budget),
             "basis": search.basis,
             "inclusive": search.inclusive,
+            "budget_min": None if search.budget_min is None else str(search.budget_min),
+            "min_inclusive": search.min_inclusive,
         },
         "pending": state.pending,
     }
@@ -129,6 +131,9 @@ def state_from_dict(data: Mapping) -> ChatState:
             budget=_decimal(search.get("budget")),
             basis=_optional_text(search.get("basis")),
             inclusive=_bool(search.get("inclusive")),
+            # Saved before price ranges existed: no minimum.
+            budget_min=_decimal(search.get("budget_min")),
+            min_inclusive=_bool(search.get("min_inclusive", True)),
         ),
         pending=_optional_text(data.get("pending")),
     )

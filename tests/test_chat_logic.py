@@ -290,3 +290,76 @@ class ChatLogicTurnTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PriceRangeChatTests(unittest.TestCase):
+    def test_parse_min_amount(self):
+        reading = parse_reading({"intent": "search", "min_amount": 500, "min_comparison": "over"})
+        self.assertEqual((reading.min_amount, reading.min_comparison), (Decimal("500"), "over"))
+        for bad in ({"min_amount": -1}, {"min_amount": 10_000_001}, {"min_comparison": "above"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse_reading({"intent": "search", **bad})
+
+    def test_apply_range(self):
+        turn = apply_reading(
+            None,
+            read(amount=Decimal("1000"), comparison="up_to", min_amount=Decimal("500"),
+                 min_comparison="over", basis="per item"),
+            OPTIONS, TODAY,
+        )
+        self.assertEqual(turn.kind, "results")
+        self.assertEqual(
+            turn.state.search,
+            ChatSearch(budget=Decimal("1000"), inclusive=True, budget_min=Decimal("500"),
+                       min_inclusive=False, basis="per item"),
+        )
+
+    def test_apply_min_without_basis_asks_basis(self):
+        turn = apply_reading(None, read(min_amount=Decimal("500")), OPTIONS, TODAY)
+        self.assertEqual((turn.kind, turn.state.pending), ("ask_basis", "basis"))
+
+    def test_new_max_keeps_min(self):
+        state = ChatState(ChatSearch(budget_min=Decimal("500"), budget=Decimal("1000"), basis="per item"))
+        turn = apply_reading(state, read(amount=Decimal("800")), OPTIONS, TODAY)
+        self.assertEqual((turn.state.search.budget, turn.state.search.budget_min), (Decimal("800"), Decimal("500")))
+
+    def test_clear_budget_clears_both_ends(self):
+        state = ChatState(ChatSearch(budget=Decimal("1000"), inclusive=False, budget_min=Decimal("500"),
+                                     min_inclusive=False, basis="per item"))
+        turn = apply_reading(state, read(clear=frozenset({"budget"})), OPTIONS, TODAY)
+        self.assertEqual(turn.state.search, ChatSearch())
+
+    def test_budget_word_with_min_only_does_not_ask_amount(self):
+        turn = apply_reading(None, read(budget_word=True, min_amount=Decimal("500"), basis="per item"), OPTIONS, TODAY)
+        self.assertEqual(turn.kind, "results")
+
+    def test_budget_phrase_ranges(self):
+        cases = [
+            (ChatSearch(budget_min=Decimal("500"), budget=Decimal("1000"), basis="per item"), "PHP 500–1,000 per item"),
+            (ChatSearch(budget_min=Decimal("500"), min_inclusive=False, budget=Decimal("1000"), basis="per item"),
+             "over PHP 500, up to PHP 1,000 per item"),
+            (ChatSearch(budget_min=Decimal("1500"), basis="per person"), "from PHP 1,500 per person"),
+            (ChatSearch(budget_min=Decimal("500"), min_inclusive=False, basis="per item"), "over PHP 500 per item"),
+            (ChatSearch(budget=Decimal("1000"), basis="per item"), "up to PHP 1,000 per item"),
+        ]
+        for search_, phrase in cases:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(budget_phrase(search_), phrase)
+
+    def test_describe_shows_minimum_only_budget(self):
+        self.assertIn("from PHP 1,500 per person", describe(ChatSearch(budget_min=Decimal("1500"), basis="per person"), TODAY))
+
+    def test_to_query_passes_minimum(self):
+        query = to_query(ChatSearch(budget_min=Decimal("500"), min_inclusive=False, basis="per item"), TODAY)
+        self.assertEqual((query.budget_min, query.min_inclusive), (Decimal("500"), False))
+
+    def test_build_prompt_includes_minimum(self):
+        state = ChatState(ChatSearch(budget_min=Decimal("500"), min_inclusive=False, basis="per item"))
+        current = json.loads(build_prompt("hi", state, OPTIONS, TODAY))["current_search"]
+        self.assertEqual((current["budget_min"], current["min_inclusive"]), ("500", False))
+        empty = json.loads(build_prompt("hi", None, OPTIONS, TODAY))["current_search"]
+        self.assertIsNone(empty["budget_min"])
+
+    def test_instruction_mentions_min_amount(self):
+        for word in ("min_amount", '"over"', '"from"', "1000 but above 500"):
+            self.assertIn(word, SYSTEM_INSTRUCTION)

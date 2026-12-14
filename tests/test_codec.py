@@ -91,3 +91,16 @@ class CodecTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodecMinimumTests(unittest.TestCase):
+    def test_state_round_trips_minimum(self):
+        state = ChatState(ChatSearch(budget_min=Decimal("500"), min_inclusive=False, basis="per item"))
+        self.assertEqual(state_from_dict(json.loads(json.dumps(state_to_dict(state)))), state)
+
+    def test_old_state_without_minimum_loads(self):
+        data = state_to_dict(ChatState(ChatSearch(budget=Decimal("300"), basis="per person")))
+        del data["search"]["budget_min"]
+        del data["search"]["min_inclusive"]
+        loaded = state_from_dict(data)
+        self.assertEqual((loaded.search.budget_min, loaded.search.min_inclusive), (None, True))
