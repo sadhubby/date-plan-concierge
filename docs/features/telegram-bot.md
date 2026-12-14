@@ -111,11 +111,17 @@ Bot: <results>
 
 - Order: `SearchResult.matches` (definite, then possible), then
   `needs_check`, as `search()` returns them.
-- Each spot shows: name, area, price (`matching.format_price`), location
-  detail, and the address or map link when recorded.
-- Possible matches are labeled "Might fit" with the match note.
-  Needs-check entries are labeled "Check price" with their note
+- Messages are Telegram HTML (the application's default parse mode). Text
+  from the sheet, the user or Gemini is escaped (`bot_text.escape_text`);
+  fixed texts contain no `<`, `>` or `&`.
+- Each spot shows, one item per line: the name in bold and ` · area`; the
+  price (`matching.format_price`); the location detail in italic; the
+  address when recorded; and an "Open in Maps" link when the sheet's
+  optional `map_link` column holds an `http(s)` URL.
+- Possible matches are labeled "Might fit" on the price line with the match
+  note. Needs-check entries are labeled "Check price" with their note
   (e.g. "price not recorded").
+- The `chat` CLI prints the same messages as plain text (`plain_text`).
 - At most 10 spots per search, counted across both groups: matches fill
   the 10 first, then needs-check entries take any room left. If anything
   is cut, a final line says how many more fit and how many more need a

@@ -163,7 +163,18 @@ Locally, `bot` and `chat` still read the SQLite snapshot from
 run `python -m date_plan_concierge sync --to upstash` with the two Upstash
 settings in `.env`.
 
-## 8. When something is wrong
+## 8. After updating the bot
+
+- If an update adds a sheet column (like the optional `map_link`), run
+  `python -m date_plan_concierge sync` once locally: until then `bot` and
+  `chat` report the spot list unavailable, because the old local snapshot
+  lacks the column. The online bot keeps working and picks the column up at
+  the next "Sync spots" run (or run it by hand from the Actions tab).
+- **Map links:** add a column named `map_link` to the `Spot` tab and paste
+  a Google Maps share link (`https://…`) per spot. Spots without one just
+  show no link.
+
+## 9. When something is wrong
 
 - **The bot doesn't answer:** run `python -m date_plan_concierge webhook info`
   and read the last error. "Wrong response from the webhook: 401" means the
@@ -183,7 +194,7 @@ settings in `.env`.
 - **"I can't read more typed messages right now":** the bot's own
   per-minute, per-hour or per-day limit was reached. It clears by itself.
 
-## 9. Limits and caveats
+## 10. Limits and caveats
 
 - **Upstash free tier:** about 500,000 commands a month. One typed message
   uses roughly 10, a button tap a few, and the sync about 1,500 a month.
@@ -194,7 +205,10 @@ settings in `.env`.
   Actions tab ("Enable workflow"). Until then the bot keeps the last list.
 - **Vercel Hobby:** non-commercial use only; each request may run up to
   300 seconds, far more than the bot needs.
-- **Gemini free tier:** Google may use messages to improve its products and
+- **Gemini free tier:** each typed message makes up to two Gemini calls
+  (reading it, then writing the reply line). The free tier has a small
+  per-minute limit; past it, the line is skipped or typed messages point to
+  `/find` for a minute. Google may use messages to improve its products and
   people may review them, so users shouldn't type anything personal. Users
   must be 18 or older, and serving the EEA, the UK or Switzerland needs the
   paid tier. See [docs/features/ai-chat.md](../features/ai-chat.md).
