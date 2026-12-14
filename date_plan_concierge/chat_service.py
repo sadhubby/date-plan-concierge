@@ -4,10 +4,12 @@ import asyncio
 import logging
 from collections.abc import Callable, Sequence
 from datetime import date
+from typing import Protocol
 
 from .bot_flow import Screen
 from .bot_text import AI_DOWN_TEXT, BUSY_TEXT
 from .chat_logic import (
+    ChatState,
     apply_reading,
     build_prompt,
     parse_reading,
@@ -23,9 +25,19 @@ DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 logger = logging.getLogger(__name__)
 
 
+class ChatStore(Protocol):
+    def get(self, chat_id: int) -> ChatState | None: ...
+    def put(self, chat_id: int, state: ChatState) -> None: ...
+    def clear(self, chat_id: int) -> None: ...
+
+
+class Limiter(Protocol):
+    def try_acquire(self, chat_id: int) -> bool: ...
+
+
 class ChatService:
     def __init__(
-        self, reader: MessageReader, memory: ChatMemory, limits: RateLimits
+        self, reader: MessageReader, memory: ChatStore, limits: Limiter
     ) -> None:
         self._reader = reader
         self._memory = memory
@@ -67,14 +79,21 @@ class ChatService:
             logger.warning("Chat reader unavailable: invalid reading")
             return Screen(AI_DOWN_TEXT, ())
         turn = apply_reading(state, reading, options, today)
-        if turn.state is None:
-            self._memory.clear(chat_id)
-        else:
-            self._memory.put(chat_id, turn.state)
+        try:
+            if turn.state is None:
+                self._memory.clear(chat_id)
+            else:
+                self._memory.put(chat_id, turn.state)
+        except OSError as exc:
+            # The reply is still worth sending; the chat just won't remember it.
+            logger.warning("Could not save chat state: %s", type(exc).__name__)
         return render_turn(turn, spots, today, first=state is None)
 
     def forget(self, chat_id: int) -> None:
-        self._memory.clear(chat_id)
+        try:
+            self._memory.clear(chat_id)
+        except OSError as exc:
+            logger.warning("Could not clear chat state: %s", type(exc).__name__)
 
 
 def build_chat_service(

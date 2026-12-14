@@ -138,6 +138,29 @@ improve its products and may have them reviewed by people, so don't type
 anything personal. Users must be 18 or older. Serving users in the EEA, the
 UK or Switzerland requires Gemini's paid tier. See `docs/features/ai-chat.md`.
 
+## Running online
+
+The bot can run on Vercel (free, no credit card), with Upstash holding the
+spot list and chat state and a GitHub Actions workflow copying the sheet
+every 30 minutes. Follow
+[the deployment guide](deploy-vercel-upstash.md) once to set it up.
+
+Two commands support it:
+
+```sh
+# Copy the sheet into Upstash (needs UPSTASH_REDIS_REST_URL and
+# UPSTASH_REDIS_REST_TOKEN); plain `sync` still writes local SQLite.
+python -m date_plan_concierge sync --to upstash
+
+# Point Telegram at the deployment (needs TELEGRAM_WEBHOOK_SECRET, the same
+# value as on Vercel), check it, or remove it to run `bot` locally again.
+python -m date_plan_concierge webhook set https://<project>.vercel.app/api/telegram
+python -m date_plan_concierge webhook info
+python -m date_plan_concierge webhook delete
+```
+
+Telegram delivers to the webhook or to a local `bot` process, not both.
+
 ## CSV fallback
 
 For offline testing, export the `Spot` tab as CSV and run:

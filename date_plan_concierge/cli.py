@@ -6,11 +6,12 @@ import os
 import sqlite3
 import sys
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
+
+from . import settings
 
 from .benchmarks import run_benchmarks
 from .csv_source import load_spots as load_spots_from_csv
@@ -30,8 +31,7 @@ def load_env_file(path: Path = DEFAULT_ENV_FILE) -> None:
     load_dotenv(path, override=False)
 
 
-def _today_in_manila() -> date:
-    return datetime.now(ZoneInfo("Asia/Manila")).date()
+_today_in_manila = settings.today_in_manila
 
 
 def _add_today_argument(parser: argparse.ArgumentParser) -> None:
@@ -76,6 +76,13 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_DATABASE,
         help=f"SQLite database path (default: {DEFAULT_DATABASE})",
     )
+    sync_parser.add_argument(
+        "--to",
+        choices=("sqlite", "upstash"),
+        default="sqlite",
+        help="where to write the snapshot (upstash needs UPSTASH_REDIS_REST_URL "
+        "and UPSTASH_REDIS_REST_TOKEN)",
+    )
 
     benchmark_parser = commands.add_parser(
         "benchmarks", help="run the benchmark checks from the SQLite snapshot"
@@ -107,29 +114,98 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_DATABASE,
         help=f"SQLite database path (default: {DEFAULT_DATABASE})",
     )
+    webhook_parser = commands.add_parser(
+        "webhook",
+        help="point Telegram at the hosted bot, or back to local polling",
+    )
+    webhook_actions = webhook_parser.add_subparsers(dest="action", required=True)
+    set_parser = webhook_actions.add_parser(
+        "set", help="send updates to URL (needs TELEGRAM_WEBHOOK_SECRET)"
+    )
+    set_parser.add_argument("url", help="https URL of the hosted bot")
+    webhook_actions.add_parser("delete", help="stop the webhook to run `bot` locally")
+    webhook_actions.add_parser("info", help="show where Telegram sends updates")
     return parser
-
-
-def _positive_int_setting(name: str, default: int) -> int:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    if not raw.isascii() or not raw.isdigit() or int(raw) < 1:
-        raise ValueError(f"{name} must be a positive whole number.")
-    return int(raw)
 
 
 def _build_chat(key: str):
     from . import chat_service
 
-    model = (
-        os.environ.get("GEMINI_MODEL", "").strip() or chat_service.DEFAULT_GEMINI_MODEL
-    )
-    per_minute = _positive_int_setting("GEMINI_MAX_PER_MINUTE", 10)
-    per_day = _positive_int_setting("GEMINI_MAX_PER_DAY", 200)
+    gemini = settings.gemini_settings({**os.environ, "GEMINI_API_KEY": key})
     return chat_service.build_chat_service(
-        key, model, per_minute, per_day, _today_in_manila
+        gemini.api_key, gemini.model, gemini.per_minute, gemini.per_day, _today_in_manila
     )
+
+
+def _sync(args: argparse.Namespace) -> None:
+    if not args.spreadsheet_id:
+        raise ValueError("Provide --spreadsheet-id or set SPOTS_SPREADSHEET_ID")
+    if args.to == "upstash":
+        from .cloud_store import UpstashSpotSource
+        from .upstash import StoreUnavailable, UpstashClient
+
+        client = UpstashClient.from_env()
+        if client is None:
+            raise ValueError(
+                "Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN to sync to Upstash."
+            )
+        # Read the whole sheet before writing, so a failed read changes nothing.
+        spots = load_spots_from_sheet(args.spreadsheet_id)
+        try:
+            UpstashSpotSource(client).save(spots, datetime.now(timezone.utc))
+        except StoreUnavailable as error:
+            raise RuntimeError(f"Upstash unavailable ({error})") from None
+        print(f"Synced {len(spots)} listings to Upstash")
+        return
+    spots = load_spots_from_sheet(args.spreadsheet_id)
+    replace_spots(args.database, spots)
+    print(f"Synced {len(spots)} listings to {args.database}")
+
+
+async def _webhook_call(token: str, args: argparse.Namespace, secret: str | None) -> str:
+    from telegram import Bot
+
+    async with Bot(token) as bot:
+        if args.action == "set":
+            await bot.set_webhook(
+                args.url,
+                secret_token=secret,
+                allowed_updates=["message", "callback_query"],
+            )
+            return f"Webhook set to {args.url}"
+        if args.action == "delete":
+            await bot.delete_webhook()
+            return "Webhook removed; you can run the bot locally again."
+        info = await bot.get_webhook_info()
+        return "\n".join(
+            (
+                f"URL: {info.url or '(none: local polling)'}",
+                f"Pending updates: {info.pending_update_count}",
+                f"Last error: {info.last_error_message or '(none)'}",
+            )
+        )
+
+
+def _webhook(args: argparse.Namespace) -> None:
+    from telegram.error import TelegramError
+
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token:
+        raise ValueError("Set TELEGRAM_BOT_TOKEN to the token from @BotFather.")
+    secret = None
+    if args.action == "set":
+        secret = settings.webhook_secret()
+        if secret is None:
+            raise ValueError(
+                "Set TELEGRAM_WEBHOOK_SECRET (the same value as on Vercel) first."
+            )
+        if not args.url.startswith("https://"):
+            raise ValueError("The webhook URL must start with https://")
+    try:
+        message = asyncio.run(_webhook_call(token, args, secret))
+    except TelegramError as error:
+        raise RuntimeError(f"Telegram request failed: {type(error).__name__}") from None
+    print(message)
 
 
 def _run_chat_repl(database: Path) -> None:
@@ -166,7 +242,7 @@ def _run_chat_repl(database: Path) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run a CSV benchmark, Sheets sync, or SQLite-backed benchmark command."""
     arguments = list(sys.argv[1:] if argv is None else argv)
-    if arguments and arguments[0] not in {"sync", "benchmarks", "bot", "chat", "-h", "--help"}:
+    if arguments and arguments[0] not in {"sync", "benchmarks", "bot", "chat", "webhook", "-h", "--help"}:
         try:
             return _run_csv_command(arguments)
         except (OSError, ValueError, sqlite3.Error, RuntimeError) as error:
@@ -183,13 +259,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(arguments)
     try:
         if args.command == "sync":
-            if not args.spreadsheet_id:
-                raise ValueError(
-                    "Provide --spreadsheet-id or set SPOTS_SPREADSHEET_ID"
-                )
-            spots = load_spots_from_sheet(args.spreadsheet_id)
-            replace_spots(args.database, spots)
-            print(f"Synced {len(spots)} listings to {args.database}")
+            _sync(args)
+            return 0
+
+        if args.command == "webhook":
+            _webhook(args)
             return 0
 
         if args.command == "bot":

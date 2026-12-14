@@ -82,8 +82,13 @@ class BotHandlers:
         self._chat = chat
 
     def _forget(self, update: Update) -> None:
-        if self._chat is not None:
+        if self._chat is None:
+            return
+        try:
             self._chat.forget(update.effective_chat.id)
+        except Exception as exc:
+            # Clearing typed memory must never stop /start or New search.
+            logger.warning("Could not clear typed chat: %s", type(exc).__name__)
 
     def _screen(self, build: Callable[[list[Spot], date], Screen]) -> Screen:
         return load_screen(
@@ -175,13 +180,24 @@ def configure_logging(*secrets: str) -> None:
 
 def build_application(
     token: str,
-    database: Path,
+    load_spots: Callable[[], list[Spot]],
     today_fn: Callable[[], date],
     chat: ChatService | None = None,
+    *,
+    block_text: bool = False,
+    updater: bool = True,
 ) -> Application:
-    """Build the bot application without contacting Telegram."""
-    handlers = BotHandlers(spot_loader(database), today_fn, chat)
-    app = ApplicationBuilder().token(token).build()
+    """Build the bot application without contacting Telegram.
+
+    ``block_text=True`` makes typed replies finish before the update is done,
+    which a webhook needs: the platform may freeze the process once the HTTP
+    response is sent. ``updater=False`` drops polling support for webhooks.
+    """
+    handlers = BotHandlers(load_spots, today_fn, chat)
+    builder = ApplicationBuilder().token(token)
+    if not updater:
+        builder = builder.updater(None)
+    app = builder.build()
     # Edited messages have no ``update.message``; only new messages get replies.
     new_message = filters.UpdateType.MESSAGE
     app.add_handler(
@@ -193,7 +209,9 @@ def build_application(
     # commands; ChatService serialises messages within one chat.
     app.add_handler(
         MessageHandler(
-            filters.TEXT & ~filters.COMMAND & new_message, handlers.text, block=False
+            filters.TEXT & ~filters.COMMAND & new_message,
+            handlers.text,
+            block=block_text,
         )
     )
     app.add_error_handler(_log_error)
@@ -213,7 +231,7 @@ def run(
     the token or Telegram's error text.
     """
     configure_logging(token, *secrets)
-    app = build_application(token, database, today_fn, chat)
+    app = build_application(token, spot_loader(database), today_fn, chat)
     try:
         app.run_polling()
     except InvalidToken:

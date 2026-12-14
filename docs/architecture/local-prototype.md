@@ -30,14 +30,21 @@ read by Gemini when an API key is configured.
 | `date_plan_concierge.chat_memory` | In-memory per-chat search with expiry, and rate limits |
 | `date_plan_concierge.gemini_reader` | Gemini client behind a small reader interface (JSON-schema output) |
 | `date_plan_concierge.chat_service` | Answers one typed message: limits, reader, memory, render |
-| `date_plan_concierge.telegram_bot` | python-telegram-bot adapter: long polling, per-update snapshot reload |
-| `date_plan_concierge.cli` | Sync, SQLite benchmark, CSV benchmark, bot, and chat commands |
+| `date_plan_concierge.telegram_bot` | python-telegram-bot adapter: handlers, long polling locally, per-update spot reload |
+| `date_plan_concierge.codec` | JSON encoding of spots and chat state for Upstash |
+| `date_plan_concierge.upstash` | Minimal Upstash Redis REST client (`/pipeline`); every failure is `StoreUnavailable` |
+| `date_plan_concierge.cloud_store` | Upstash chat memory (30-minute expiry), fixed-window rate limits, and the spot list |
+| `date_plan_concierge.settings` | Environment settings shared by the CLI and the webhook (Gemini, webhook secret, Manila date) |
+| `date_plan_concierge.webhook_app` | ASGI app for Telegram's webhook: checks the secret, builds the bot per request, answers 200 |
+| `date_plan_concierge.cli` | Sync (SQLite or Upstash), SQLite benchmark, CSV benchmark, bot, chat, and webhook commands |
 | `date_plan_concierge.__main__` | Enables `python -m date_plan_concierge` |
 
 The sync flow is API adapter → shared parser → repository. The benchmark flow
 is CLI → repository or CSV adapter → benchmark queries → search → matching helpers.
 The bot flow is Telegram update → telegram_bot adapter → bot_flow → search → bot_text.
 Typed message → telegram_bot → chat_service → gemini_reader (Gemini) → chat_logic → search → bot_text.
+Online: Telegram → Vercel `api/telegram.py` → webhook_app → BotHandlers → Upstash stores / Gemini.
+The online sheet refresh is GitHub Actions (`.github/workflows/sync-spots.yml`) → `sync --to upstash`.
 Matching does not perform I/O, keeping the rules testable and reusable by the
 Telegram interface. The bot reloads the snapshot on every update, so a fresh
 `sync` is picked up without a restart; `repository.load_spots` closes its
@@ -85,5 +92,7 @@ checkboxes, or reversed price ranges are reported as input errors.
 ## Future integration
 
 The Telegram adapter calls the matching functions without changing the
-data-source or benchmark rules. The prototype currently performs a manual
-sync and runs the bot locally; hosting and scheduled sync remain future work.
+data-source or benchmark rules. Locally the bot polls Telegram and reads the
+SQLite snapshot; online it runs as a Vercel webhook backed by Upstash, with a
+scheduled sync. See `docs/features/hosting.md` and
+`docs/guides/deploy-vercel-upstash.md`.

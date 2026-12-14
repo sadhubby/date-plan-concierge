@@ -109,7 +109,7 @@ class MarkupAndLoaderTests(unittest.TestCase):
             self.assertEqual(spot_loader(path)(), SPOTS)
 
     def test_build_application_registers_commands(self):
-        app = build_application("123456:TEST", Path("x.sqlite3"), lambda: TODAY)
+        app = build_application("123456:TEST", lambda: SPOTS, lambda: TODAY)
         commands = set()
         for handler in app.handlers[0]:
             if isinstance(handler, CommandHandler):
@@ -117,14 +117,29 @@ class MarkupAndLoaderTests(unittest.TestCase):
         self.assertEqual(commands, {"start", "find", "help"})
 
     def test_text_handler_does_not_block_other_updates(self):
-        app = build_application("123456:TEST", Path("x.sqlite3"), lambda: TODAY)
+        app = build_application("123456:TEST", lambda: SPOTS, lambda: TODAY)
         blocking = {type(h).__name__: h.block for h in app.handlers[0]}
         self.assertFalse(blocking["MessageHandler"])
         self.assertTrue(blocking["CommandHandler"])
         self.assertTrue(blocking["CallbackQueryHandler"])
 
+    def test_build_application_blocking_text_handler(self):
+        def text_block(app):
+            return next(
+                h.block for h in app.handlers[0] if type(h).__name__ == "MessageHandler"
+            )
+
+        default = build_application("123456:TEST", lambda: SPOTS, lambda: TODAY)
+        self.assertIs(text_block(default), False)
+        self.assertIsNotNone(default.updater)
+        webhook = build_application(
+            "123456:TEST", lambda: SPOTS, lambda: TODAY, block_text=True, updater=False
+        )
+        self.assertIs(text_block(webhook), True)
+        self.assertIsNone(webhook.updater)
+
     def test_handlers_ignore_edited_messages(self):
-        app = build_application("123456:TEST", Path("x.sqlite3"), lambda: TODAY)
+        app = build_application("123456:TEST", lambda: SPOTS, lambda: TODAY)
         handlers = app.handlers[0]
         for text in ("/start", "/find", "/help", "hello"):
             with self.subTest(text=text):
@@ -313,6 +328,22 @@ class TypedChatTests(unittest.IsolatedAsyncioTestCase):
         )
         await handlers.tap(update, MagicMock())
         chat.forget.assert_not_called()
+
+
+class ForgetFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_start_replies_even_if_forget_fails(self):
+        from date_plan_concierge.upstash import StoreUnavailable
+
+        chat = make_chat()
+        chat.forget.side_effect = StoreUnavailable("HTTP 500")
+        update = make_update()
+        update.effective_chat.id = 42
+        with self.assertLogs("date_plan_concierge.telegram_bot", "WARNING"):
+            await BotHandlers(lambda: SPOTS, lambda: TODAY, chat).start(
+                update, MagicMock()
+            )
+        args, _ = update.message.reply_text.await_args
+        self.assertEqual(args, (start_screen(SPOTS, TODAY).text,))
 
 
 class HandlerTests(unittest.IsolatedAsyncioTestCase):

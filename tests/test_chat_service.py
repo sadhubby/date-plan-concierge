@@ -91,6 +91,35 @@ class ChatServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("secret plans with Ana", "\n".join(logs.output))
         self.assertIn("TimeoutError", "\n".join(logs.output))
 
+    async def test_put_failure_still_replies(self):
+        from date_plan_concierge.upstash import StoreUnavailable
+
+        class FailingPut(ChatMemory):
+            def put(self, chat_id, state):
+                raise StoreUnavailable("HTTP 500")
+
+        reader = FakeReader({"intent": "search", "category": "Cafe"})
+        limits = RateLimits(clock=lambda: 0.0, today_fn=lambda: TODAY)
+        service = ChatService(reader, FailingPut(clock=lambda: 0.0), limits)
+        with self.assertLogs("date_plan_concierge.chat_service", "WARNING") as logs:
+            reply = await service.reply(1, "cafe please, secret words", SPOTS, TODAY)
+        self.assertTrue(reply.text.startswith(NOTICE_TEXT))
+        self.assertIn("Searching: Cafe", reply.text)
+        self.assertNotIn("secret words", "\n".join(logs.output))
+        self.assertIn("Could not save chat state", "\n".join(logs.output))
+
+    async def test_forget_failure_is_ignored(self):
+        from date_plan_concierge.upstash import StoreUnavailable
+
+        class FailingClear(ChatMemory):
+            def clear(self, chat_id):
+                raise StoreUnavailable("HTTP 500")
+
+        limits = RateLimits(clock=lambda: 0.0, today_fn=lambda: TODAY)
+        service = ChatService(FakeReader(), FailingClear(clock=lambda: 0.0), limits)
+        with self.assertLogs("date_plan_concierge.chat_service", "WARNING"):
+            service.forget(1)
+
     async def test_invalid_reading_replies_ai_down(self):
         service = self.make({"intent": "dance"})
         with self.assertLogs("date_plan_concierge.chat_service", "WARNING"):
