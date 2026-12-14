@@ -29,13 +29,21 @@ class UpstashClient:
 
     @classmethod
     def from_env(
-        cls, environ: Mapping[str, str] = os.environ
+        cls,
+        environ: Mapping[str, str] = os.environ,
+        *,
+        http: httpx.Client | None = None,
     ) -> "UpstashClient | None":
+        """A client from the environment, or ``None`` when a setting is blank.
+
+        Without ``http`` each call opens its own connection; pass a shared
+        ``httpx.Client`` (and close it yourself) to reuse one.
+        """
         url = environ.get("UPSTASH_REDIS_REST_URL", "").strip()
         token = environ.get("UPSTASH_REDIS_REST_TOKEN", "").strip()
         if not url or not token:
             return None
-        return cls(url, token)
+        return cls(url, token, http=http)
 
     def _post(self, commands: list[list[str]]) -> httpx.Response:
         if self._http is not None:

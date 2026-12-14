@@ -111,10 +111,13 @@ Telegram ──webhook (secret token)──▶ Vercel function ──▶ same ha
   that one request; nothing runs in the background after the response.
 - *(Claude's call)* Keep `python-telegram-bot` and the existing
   `BotHandlers`.
-  - The function builds the `Application` once per cold start and feeds
-    each update through `process_update`, so the handlers stay unchanged.
-  - Bundle size fits Vercel's 500 MB Python limit. The builder checks cold
-    start time with a quick spike and reports it.
+  - The function builds a fresh `Application` (and its Upstash connection
+    pool) for each request and feeds the update through `process_update`,
+    so the handlers stay unchanged and nothing is tied to an earlier
+    request's event loop. *(Changed in the plan from "once per cold
+    start".)* Cost: one extra `getMe` call to Telegram per update.
+  - Bundle size fits Vercel's 500 MB Python limit. Cold-start and reply
+    times are measured on the first real deploy (not yet recorded).
 
 ### Shared storage (Upstash Redis)
 

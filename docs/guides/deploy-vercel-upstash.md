@@ -37,8 +37,13 @@ send it to anyone.
 1. Go to <https://console.upstash.com> and sign in with the **bot's** Google
    account.
 2. Create a **Redis** database. Pick the **Free** plan and the region
-   closest to Manila (for example Singapore, `ap-southeast-1`). Leave
-   "Eviction" off.
+   **US East (N. Virginia), `us-east-1`**. Leave "Eviction" off.
+
+   Pick it to sit next to the bot, not next to you: Vercel runs the bot in
+   Washington, D.C. (`iad1`) by default, and each message makes several
+   Upstash calls. A database in Singapore would add seconds to every reply.
+   If you ever change the function region in Vercel (**Settings →
+   Functions**), keep the two together.
 3. Open the database and find the **REST API** section. Copy:
    - `UPSTASH_REDIS_REST_URL` (starts with `https://`);
    - `UPSTASH_REDIS_REST_TOKEN` (the full-access token, not the read-only
@@ -164,14 +169,19 @@ settings in `.env`.
   and read the last error. "Wrong response from the webhook: 401" means the
   secret on Vercel and in `.env` differ; set them to the same value,
   redeploy, and run `webhook set` again. "500" means a setting is missing on
-  Vercel.
+  Vercel. If no error is shown, the bot received the message but failed
+  while handling it (for example a wrong `TELEGRAM_BOT_TOKEN` on Vercel):
+  read Vercel's logs.
 - **Vercel's logs:** the project page → **Logs** (or **Deployments → the
   latest one → Functions**). Messages say what failed without showing
   secrets or message text, for example `bot is not configured: …`.
-- **"Spot list unavailable":** the sync hasn't run or failed. Check the
+- **"Spot list unavailable":** the sync hasn't run or failed, or Upstash
+  can't be reached (check the Upstash URL and token on Vercel). Check the
   **Actions** tab; GitHub emails you when a scheduled run fails.
-- **Typed messages say they can't be read:** Gemini or Upstash is down, or
-  a limit was reached. Buttons keep working.
+- **"I can't read typed messages right now":** Gemini is down, rejected
+  the key, or its free quota is used up. Buttons keep working.
+- **"I can't read more typed messages right now":** the bot's own
+  per-minute, per-hour or per-day limit was reached. It clears by itself.
 
 ## 9. Limits and caveats
 

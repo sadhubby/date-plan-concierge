@@ -12,6 +12,7 @@ import os
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+import httpx
 from telegram import Update
 
 from . import settings
@@ -30,39 +31,84 @@ Receive = Callable[[], Awaitable[dict]]
 Send = Callable[[dict], Awaitable[None]]
 
 
+class _RequestBot:
+    """The bot application plus the Upstash connection pool it uses.
+
+    Leaving the ``async with`` block shuts the application down and then
+    closes the pool, so one request's connections never outlive it.
+    """
+
+    def __init__(self, app, http: httpx.Client | None) -> None:
+        self._app = app
+        self._http = http
+
+    @property
+    def bot(self):
+        return self._app.bot
+
+    async def __aenter__(self):
+        await self._app.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc_info) -> bool:
+        try:
+            return await self._app.__aexit__(*exc_info)
+        finally:
+            if self._http is not None:
+                self._http.close()
+
+    async def process_update(self, update: Update) -> None:
+        await self._app.process_update(update)
+
+
 def build_bot(
     environ: Mapping[str, str] = os.environ,
     *,
     client: UpstashClient | None = None,
     reader: MessageReader | None = None,
-):
-    """Build a webhook-ready bot application backed by Upstash."""
+) -> _RequestBot:
+    """Build a webhook-ready bot backed by Upstash, for one request.
+
+    Without ``client``, every Upstash call in the request shares one
+    connection pool, which is closed when the request ends.
+    """
     token = environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-    client = client or UpstashClient.from_env(environ)
-    if not token or client is None:
+    if not token:
         raise ValueError("bot is not configured")
-    chat = None
-    gemini = settings.gemini_settings(environ)
-    if gemini is not None:
-        chat = ChatService(
-            reader or GeminiReader(gemini.api_key, gemini.model),
-            UpstashChatMemory(client),
-            UpstashRateLimits(
-                client,
-                per_minute=gemini.per_minute,
-                per_day=gemini.per_day,
-                today_fn=settings.today_in_manila,
-            ),
+    http = None
+    if client is None:
+        http = httpx.Client()
+        client = UpstashClient.from_env(environ, http=http)
+    try:
+        if client is None:
+            raise ValueError("bot is not configured")
+        chat = None
+        gemini = settings.gemini_settings(environ)
+        if gemini is not None:
+            chat = ChatService(
+                reader or GeminiReader(gemini.api_key, gemini.model),
+                UpstashChatMemory(client),
+                UpstashRateLimits(
+                    client,
+                    per_minute=gemini.per_minute,
+                    per_day=gemini.per_day,
+                    today_fn=settings.today_in_manila,
+                ),
+            )
+        source = UpstashSpotSource(client)
+        app = build_application(
+            token,
+            source.load,
+            settings.today_in_manila,
+            chat,
+            block_text=True,
+            updater=False,
         )
-    source = UpstashSpotSource(client)
-    return build_application(
-        token,
-        source.load,
-        settings.today_in_manila,
-        chat,
-        block_text=True,
-        updater=False,
-    )
+    except BaseException:
+        if http is not None:
+            http.close()
+        raise
+    return _RequestBot(app, http)
 
 
 def _configuration_problem(environ: Mapping[str, str]) -> str | None:

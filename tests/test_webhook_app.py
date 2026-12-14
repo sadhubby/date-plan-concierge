@@ -235,6 +235,53 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(events.index("send_message"), first_response)
         self.assertTrue(any(c[0] == "INCR" for c in fake.commands))
 
+    async def test_one_upstash_connection_pool_per_request(self):
+        """A typed message makes several Upstash calls; they share one
+        connection pool (one TLS handshake), which is closed afterwards."""
+        import httpx
+
+        from tests.fake_upstash import transport
+
+        fake = FakeRedis()
+        real_client = httpx.Client
+        created: list[httpx.Client] = []
+
+        def make_client(*args, **kwargs):
+            kwargs.pop("transport", None)
+            client = real_client(*args, transport=transport(fake), **kwargs)
+            created.append(client)
+            return client
+
+        with patch("httpx.Client", make_client):
+            seed = make_client()
+            from date_plan_concierge.upstash import UpstashClient
+
+            UpstashSpotSource(UpstashClient(URL, TOKEN, http=seed)).save(
+                [make_spot()], datetime.now(timezone.utc)
+            )
+            seed.close()
+            created.clear()
+
+            class Reader:
+                async def read(self, prompt):
+                    return {"intent": "other"}
+
+            env = {**ENV, "GEMINI_API_KEY": "gemini-test-key"}
+            me = User(id=1, is_bot=True, first_name="Bot", username="test_bot")
+            with patch.object(Bot, "get_me", AsyncMock(return_value=me)), patch.object(
+                Bot, "send_message", AsyncMock()
+            ) as send_message:
+                app = webhook_app.create_app(
+                    env, build=lambda: webhook_app.build_bot(env, reader=Reader())
+                )
+                status, _ = await call(app, body=text_update())
+
+        self.assertEqual(status, 200)
+        send_message.assert_awaited_once()
+        self.assertGreater(len(fake.commands), 3)
+        self.assertEqual(len(created), 1)
+        self.assertTrue(created[0].is_closed)
+
 
 if __name__ == "__main__":
     unittest.main()
