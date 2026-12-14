@@ -104,3 +104,20 @@ class CodecMinimumTests(unittest.TestCase):
         del data["search"]["min_inclusive"]
         loaded = state_from_dict(data)
         self.assertEqual((loaded.search.budget_min, loaded.search.min_inclusive), (None, True))
+
+
+class CodecMapLinkTests(unittest.TestCase):
+    def test_snapshot_without_map_link_loads(self):
+        data = spot_to_dict(make_spot(map_link="https://x"))
+        del data["map_link"]
+        self.assertEqual(spot_from_dict(data).map_link, "")
+
+    def test_spot_round_trips_map_link(self):
+        spot = make_spot(map_link="https://x")
+        self.assertEqual(spot_from_dict(spot_to_dict(spot)), spot)
+
+    def test_snapshot_with_unknown_field_rejected(self):
+        data = spot_to_dict(make_spot())
+        data["surprise"] = "x"
+        with self.assertRaises(ValueError):
+            spot_from_dict(data)

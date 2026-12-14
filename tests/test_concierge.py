@@ -221,7 +221,7 @@ class ConciergeTests(unittest.TestCase):
             service.values_resource.request_arguments,
             {
                 "spreadsheetId": "spreadsheet-id",
-                "range": "'Spot'!A:R",
+                "range": "'Spot'!A:Z",
                 "valueRenderOption": "FORMATTED_VALUE",
             },
         )
@@ -557,3 +557,32 @@ class PriceRangeTests(unittest.TestCase):
         self.assertEqual(self.classify(None, "400", "300", None), "no_match")
         self.assertEqual(self.classify("100", None, "300", None), "possible")
         self.assertEqual(self.classify(None, "200", "300", None), "definite")
+
+
+class MapLinkTests(unittest.TestCase):
+    def rows(self, with_column: bool):
+        from date_plan_concierge.spot_parser import parse_spot_rows
+
+        headers = list(HEADERS) + (["map_link"] if with_column else [])
+        row = dict.fromkeys(headers, "")
+        row.update({"id": "SP-1", "name": "Hooga", "spend_basis": "per item", "status": "Active"})
+        if with_column:
+            row["map_link"] = "https://maps.app.goo.gl/abc"
+        return parse_spot_rows([headers, [row[h] for h in headers]])
+
+    def test_parser_reads_optional_map_link(self) -> None:
+        self.assertEqual(self.rows(True)[0].map_link, "https://maps.app.goo.gl/abc")
+
+    def test_parser_without_map_link_column(self) -> None:
+        self.assertEqual(self.rows(False)[0].map_link, "")
+
+    def test_replace_spots_upgrades_old_table(self) -> None:
+        from tests.factories import make_spot
+
+        spot = make_spot(map_link="https://maps.app.goo.gl/abc")
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "spots.sqlite3"
+            with sqlite3.connect(database) as connection:
+                connection.execute("CREATE TABLE spots (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+            replace_spots(database, [spot])
+            self.assertEqual(load_spots_from_database(database), [spot])

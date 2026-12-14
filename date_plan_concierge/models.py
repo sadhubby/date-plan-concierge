@@ -33,3 +33,4 @@ class Spot:
     source_url: str
     last_verified_on: date | None
     status: str
+    map_link: str = ""

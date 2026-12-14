@@ -15,6 +15,8 @@ from .models import Spot
 _SPOT_FIELDS = tuple(f.name for f in fields(Spot))
 _DECIMAL_FIELDS = {"min_spend_php", "max_spend_php"}
 _DATE_FIELDS = {"start_date", "end_date", "last_verified_on"}
+# Snapshots synced before these fields existed leave them out.
+_OPTIONAL_SPOT_FIELDS = {"map_link"}
 
 
 def _require_mapping(data: object, what: str) -> Mapping:
@@ -73,10 +75,13 @@ def spot_to_dict(spot: Spot) -> dict:
 
 def spot_from_dict(data: Mapping) -> Spot:
     data = _require_mapping(data, "spot")
-    if set(data) != set(_SPOT_FIELDS):
+    keys = set(data)
+    if not set(_SPOT_FIELDS) - _OPTIONAL_SPOT_FIELDS <= keys <= set(_SPOT_FIELDS):
         raise ValueError("spot fields do not match")
     values: dict[str, object] = {}
     for name in _SPOT_FIELDS:
+        if name not in data:
+            continue
         value = data[name]
         if name in _DECIMAL_FIELDS:
             values[name] = _decimal(value)

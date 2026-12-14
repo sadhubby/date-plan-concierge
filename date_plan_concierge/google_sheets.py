@@ -73,7 +73,7 @@ def load_spots_from_sheet(
             .values()
             .get(
                 spreadsheetId=spreadsheet_id,
-                range=f"{quoted_sheet_name}!A:R",
+                range=f"{quoted_sheet_name}!A:Z",
                 valueRenderOption="FORMATTED_VALUE",
             )
             .execute()
