@@ -82,8 +82,13 @@ class BotHandlers:
         self._chat = chat
 
     def _forget(self, update: Update) -> None:
-        if self._chat is not None:
+        if self._chat is None:
+            return
+        try:
             self._chat.forget(update.effective_chat.id)
+        except Exception as exc:
+            # Clearing typed memory must never stop /start or New search.
+            logger.warning("Could not clear typed chat: %s", type(exc).__name__)
 
     def _screen(self, build: Callable[[list[Spot], date], Screen]) -> Screen:
         return load_screen(

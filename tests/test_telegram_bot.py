@@ -315,6 +315,22 @@ class TypedChatTests(unittest.IsolatedAsyncioTestCase):
         chat.forget.assert_not_called()
 
 
+class ForgetFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_start_replies_even_if_forget_fails(self):
+        from date_plan_concierge.upstash import StoreUnavailable
+
+        chat = make_chat()
+        chat.forget.side_effect = StoreUnavailable("HTTP 500")
+        update = make_update()
+        update.effective_chat.id = 42
+        with self.assertLogs("date_plan_concierge.telegram_bot", "WARNING"):
+            await BotHandlers(lambda: SPOTS, lambda: TODAY, chat).start(
+                update, MagicMock()
+            )
+        args, _ = update.message.reply_text.await_args
+        self.assertEqual(args, (start_screen(SPOTS, TODAY).text,))
+
+
 class HandlerTests(unittest.IsolatedAsyncioTestCase):
     async def test_start_replies_with_start_screen(self):
         update = make_update()
