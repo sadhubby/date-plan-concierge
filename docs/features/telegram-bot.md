@@ -1,15 +1,15 @@
 # Telegram Bot
 
 Status: Complete
-Last Updated: 2026-12-13
+Last Updated: 2026-12-14
 
 ## Overview
 
 Step 2 of the roadmap: a Telegram bot that lets anyone find date spots
 from the shared Google Sheet by tapping buttons. It sits on top of the spot
 query layer (`docs/features/spot-query.md`): every search the bot runs is
-a `SpotQuery` passed to `search()`. Step 3 will add AI that turns free-text
-messages into a `SpotQuery`; this bot is the place that will plug in.
+a `SpotQuery` passed to `search()`. Step 3 added AI (see `ai-chat.md`) that turns free-text
+messages into a `SpotQuery`; typed messages plug into this bot.
 
 ## Intent
 
@@ -27,7 +27,7 @@ cannot be filled in wrong.
   the snapshot, so adding a sheet row adds a button without a code change.
 - **Goal:** the bot runs as one long-lived process
   (`python -m date_plan_concierge bot`) on any machine that stays online.
-- **Non-goal:** free-text requests, AI, and tag filtering (step 3).
+- **Non-goal:** free-text requests, AI, and tag filtering (step 3; superseded for typed messages by ai-chat.md).
 - **Non-goal:** user accounts, saved searches, history between searches,
   group-chat behavior beyond what works by default.
 - **Non-goal:** choosing a host, running the bot as a service, or
@@ -39,7 +39,7 @@ cannot be filled in wrong.
 - **Anti-goal:** the bot crashing or going silent on an old, repeated or
   unexpected button tap.
 - **Anti-goal:** the bot token or user data leaking: the token never enters
-  the repository or logs, and the bot stores nothing about who messaged it.
+  the repository or logs, and the bot stores nothing about who messaged it (superseded for typed messages by ai-chat.md).
 
 ## Approaches considered
 
@@ -105,7 +105,7 @@ Bot: <results>
   Amounts are inclusive ("up to"): `budget_inclusive=True`.
 - `/help` explains the bot in two or three lines and offers `/find`.
 - Any text message that is not a command gets a short reply pointing to
-  `/find` (no free-text understanding yet).
+  `/find` (no free-text understanding yet; superseded for typed messages by ai-chat.md).
 
 ## Results
 
@@ -155,9 +155,11 @@ Bot: <results>
 
 ## Implementation notes
 
-- **Token redaction and clean startup errors:** `configure_logging(token)`
+- **Typed chats:** typed chats now keep a short in-memory search per chat
+  (see `ai-chat.md`); `/start`, `/find` and `[New search]` clear it.
+- **Token redaction and clean startup errors:** `configure_logging(token, *secrets)`
   sets up INFO logging, keeps `httpx` at WARNING, and installs a formatter
-  on the root handlers that replaces the token with `[redacted]` in the
+  on the root handlers that replaces the token and any extra secrets (the Gemini key) with `[redacted]` in the
   fully formatted text, tracebacks included (PTB's own `telegram.ext`
   error records quote the token when Telegram rejects it). `run()` turns
   `InvalidToken` into `RuntimeError("Telegram rejected TELEGRAM_BOT_TOKEN;

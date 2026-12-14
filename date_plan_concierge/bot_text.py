@@ -6,16 +6,36 @@ from .search import Match, SearchResult
 WELCOME_TEXT = "Hi! I help you find date spots in Metro Manila. What are you looking for?"
 EMPTY_TEXT = "No spot in the sheet matches that yet."
 UNAVAILABLE_TEXT = "The spot list is unavailable right now. Please try again later."
+NOTICE_TEXT = (
+    "Note: typed messages are read by Google's Gemini, which may use them to "
+    "improve its products and may have them reviewed by people. Please don't "
+    "type anything personal. This bot is for adults (18+)."
+)
+ASK_BASIS_TEXT = "Is that per person, per item or per group?"
+ASK_AMOUNT_TEXT = "Under how much?"
+RESET_TEXT = "Okay, starting fresh. What are you looking for?"
+OTHER_TEXT = (
+    'I can search the spot list for you. Try "cheap cafe in BGC", '
+    '"gifts near Rockwell" or "pop-ups this weekend", or tap /find.'
+)
+BUSY_TEXT = (
+    "I can't read more typed messages right now. Tap /find to search with buttons."
+)
+AI_DOWN_TEXT = "I can't read typed messages right now. Tap /find to search with buttons."
 HELP_TEXT = (
     "I help you find date spots in Metro Manila.\n"
-    "Use /find to start a search and pick from the buttons."
+    "Use /find to start a search and pick from the buttons, or just type a "
+    'request like "cheap cafe in BGC".\n\n'
+    "Typed messages are read by Google's Gemini, which may use them to improve "
+    "its products and may have them reviewed by people. Please don't type "
+    "anything personal. This bot is for adults (18+)."
 )
 FALLBACK_TEXT = "I only understand buttons and commands. Use /find to start a search."
 STALE_TEXT = "That button was out of date, so I'm starting your search again."
 
 # Telegram caps a message at 4,096 characters; spot blocks stop at this budget
 # so the "…and N more" line always fits after them.
-_TEXT_BUDGET = 3800
+TEXT_BUDGET = 3800
 
 
 def _format_spot(match: Match, prefix: str) -> str:
@@ -32,10 +52,12 @@ def _format_spot(match: Match, prefix: str) -> str:
     return "\n".join(lines)
 
 
-def format_results(result: SearchResult, limit: int = 10) -> str:
+def format_results(
+    result: SearchResult, limit: int = 10, *, budget: int = TEXT_BUDGET
+) -> str:
     """Render a search result as message text, capped at ``limit`` spots.
 
-    Spot blocks also stop before the text would pass ``_TEXT_BUDGET``
+    Spot blocks also stop before the text would pass ``budget``
     characters; every spot left out is counted in the final line.
     """
     if not result.matches and not result.needs_check:
@@ -52,7 +74,7 @@ def format_results(result: SearchResult, limit: int = 10) -> str:
     for match, prefix in candidates:
         block = _format_spot(match, prefix)
         added = len(block) + (2 if blocks else 0)
-        if length + added > _TEXT_BUDGET:
+        if length + added > budget:
             break
         blocks.append(block)
         length += added

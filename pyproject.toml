@@ -6,10 +6,11 @@ build-backend = "setuptools.build_meta"
 name = "date-plan-concierge"
 version = "0.1.0"
 description = "Local date spot and pop-up listing concierge prototype"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "google-api-python-client>=2.0",
     "google-auth>=2.0",
+    "google-genai>=3.9,<4",
     "python-dotenv>=1.0,<2",
     "python-telegram-bot>=21.0,<23",
 ]

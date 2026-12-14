@@ -2,12 +2,12 @@
 
 The Python prototype reads the Google Sheets `Spot` tab with read-only
 permissions, validates its rows, and stores a local SQLite snapshot. Google
-Sheets remains the source of truth. AI integration is not implemented
-yet.
+Sheets remains the source of truth. Typed requests are answered by
+Gemini when an API key is configured.
 
 ## Install
 
-Use Python 3.10 or later:
+Use Python 3.11 or later:
 
 ```sh
 python -m pip install -e .
@@ -64,6 +64,30 @@ login; unset it when you intend to use these personal-account credentials.
 The app requests only the `spreadsheets.readonly` scope. The service-account
 method remains an option for a future hosted bot, but is unnecessary for this
 personal local test.
+
+## Typed requests with Gemini
+
+The bot can also read typed messages ("cheap cafe in BGC") using Google's
+Gemini. This is optional; without a key the bot is buttons only and typed
+messages get a pointer to `/find`.
+
+1. Get a free API key in [Google AI Studio](https://aistudio.google.com/apikey).
+2. Put it in `.env` as `GEMINI_API_KEY=...` (never commit it).
+3. Optional settings: `GEMINI_MODEL` (default `gemini-3.5-flash-lite`),
+   `GEMINI_MAX_PER_MINUTE` (default 10) and `GEMINI_MAX_PER_DAY` (default
+   200), each a positive whole number.
+4. Try it in the terminal, without Telegram, against the synced snapshot:
+
+   ```sh
+   python -m date_plan_concierge chat
+   ```
+
+   Type a request at the `> ` prompt; press Ctrl+D or Ctrl+C to quit.
+
+Google's terms for the free tier: Google may use messages sent to Gemini to
+improve its products and may have them reviewed by people, so don't type
+anything personal. Users must be 18 or older. Serving users in the EEA, the
+UK or Switzerland requires Gemini's paid tier. See `docs/features/ai-chat.md`.
 
 ## Sync and run benchmarks
 

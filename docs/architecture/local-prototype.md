@@ -1,7 +1,7 @@
 # Local Sync Prototype Architecture
 
 Status: In-Progress
-Last Updated: 2026-12-13
+Last Updated: 2026-12-14
 
 ## Overview
 
@@ -9,8 +9,8 @@ Google Sheets is the source of truth. The Python prototype reads the `Spot`
 tab using the Google Sheets API's read-only scope, validates and converts the
 rows into typed `Spot` records, then atomically replaces a local SQLite
 snapshot. The benchmark rules read either that snapshot or a CSV export.
-The Telegram bot runs on top of the same snapshot; AI integration is not
-implemented yet.
+The Telegram bot runs on top of the same snapshot, and typed messages are
+read by Gemini when an API key is configured.
 
 ## Package layout
 
@@ -26,13 +26,18 @@ implemented yet.
 | `date_plan_concierge.benchmarks` | The three fixed benchmark flows and user-facing results |
 | `date_plan_concierge.bot_text` | Plain-text result and help messages |
 | `date_plan_concierge.bot_flow` | Pure button flow: screens, callback data, choices → `SpotQuery` |
+| `date_plan_concierge.chat_logic` | Pure typed-chat logic: prompt, reading validation, merge into the current search, reply templates |
+| `date_plan_concierge.chat_memory` | In-memory per-chat search with expiry, and rate limits |
+| `date_plan_concierge.gemini_reader` | Gemini client behind a small reader interface (JSON-schema output) |
+| `date_plan_concierge.chat_service` | Answers one typed message: limits, reader, memory, render |
 | `date_plan_concierge.telegram_bot` | python-telegram-bot adapter: long polling, per-update snapshot reload |
-| `date_plan_concierge.cli` | Sync, SQLite benchmark, CSV benchmark, and bot commands |
+| `date_plan_concierge.cli` | Sync, SQLite benchmark, CSV benchmark, bot, and chat commands |
 | `date_plan_concierge.__main__` | Enables `python -m date_plan_concierge` |
 
 The sync flow is API adapter → shared parser → repository. The benchmark flow
 is CLI → repository or CSV adapter → benchmark queries → search → matching helpers.
 The bot flow is Telegram update → telegram_bot adapter → bot_flow → search → bot_text.
+Typed message → telegram_bot → chat_service → gemini_reader (Gemini) → chat_logic → search → bot_text.
 Matching does not perform I/O, keeping the rules testable and reusable by the
 Telegram interface. The bot reloads the snapshot on every update, so a fresh
 `sync` is picked up without a restart; `repository.load_spots` closes its
@@ -81,5 +86,4 @@ checkboxes, or reversed price ranges are reported as input errors.
 
 The Telegram adapter calls the matching functions without changing the
 data-source or benchmark rules. The prototype currently performs a manual
-sync and runs the bot locally; hosting, scheduled sync, and AI integration
-remain future work.
+sync and runs the bot locally; hosting and scheduled sync remain future work.

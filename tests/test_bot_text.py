@@ -6,6 +6,7 @@ from date_plan_concierge.bot_text import (
     EMPTY_TEXT,
     FALLBACK_TEXT,
     HELP_TEXT,
+    OTHER_TEXT,
     format_results,
 )
 from date_plan_concierge.search import Match, SearchResult
@@ -119,3 +120,8 @@ class FormatResultsTests(unittest.TestCase):
     def test_help_and_fallback_point_to_find(self):
         self.assertIn("/find", HELP_TEXT)
         self.assertIn("/find", FALLBACK_TEXT)
+
+    def test_help_mentions_typing_gemini_and_adults(self):
+        for part in ("Gemini", "18", "/find"):
+            self.assertIn(part, HELP_TEXT)
+        self.assertIn("/find", OTHER_TEXT)

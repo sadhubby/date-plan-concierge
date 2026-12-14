@@ -1,6 +1,7 @@
 """Command-line entry points for syncing and querying spot listings."""
 
 import argparse
+import asyncio
 import os
 import sqlite3
 import sys
@@ -96,13 +97,76 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_DATABASE,
         help=f"SQLite database path (default: {DEFAULT_DATABASE})",
     )
+
+    chat_parser = commands.add_parser(
+        "chat", help="try typed chat in the terminal (needs GEMINI_API_KEY)"
+    )
+    chat_parser.add_argument(
+        "--database",
+        type=Path,
+        default=DEFAULT_DATABASE,
+        help=f"SQLite database path (default: {DEFAULT_DATABASE})",
+    )
     return parser
+
+
+def _positive_int_setting(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    if not raw.isascii() or not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"{name} must be a positive whole number.")
+    return int(raw)
+
+
+def _build_chat(key: str):
+    from . import chat_service
+
+    model = (
+        os.environ.get("GEMINI_MODEL", "").strip() or chat_service.DEFAULT_GEMINI_MODEL
+    )
+    per_minute = _positive_int_setting("GEMINI_MAX_PER_MINUTE", 10)
+    per_day = _positive_int_setting("GEMINI_MAX_PER_DAY", 200)
+    return chat_service.build_chat_service(
+        key, model, per_minute, per_day, _today_in_manila
+    )
+
+
+def _run_chat_repl(database: Path) -> None:
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        raise ValueError("Set GEMINI_API_KEY to use the chat command.")
+    service = _build_chat(key)
+    from .bot_text import UNAVAILABLE_TEXT
+
+    with asyncio.Runner() as runner:
+        while True:
+            try:
+                line = input("> ")
+            except (EOFError, KeyboardInterrupt):
+                return
+            if not line.strip():
+                continue
+            try:
+                spots = load_spots_from_database(database)
+            except (OSError, sqlite3.Error, ValueError):
+                print(UNAVAILABLE_TEXT)
+                print()
+                continue
+            try:
+                screen = runner.run(
+                    service.reply(0, line, spots, _today_in_manila())
+                )
+            except KeyboardInterrupt:
+                return
+            print(screen.text)
+            print()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run a CSV benchmark, Sheets sync, or SQLite-backed benchmark command."""
     arguments = list(sys.argv[1:] if argv is None else argv)
-    if arguments and arguments[0] not in {"sync", "benchmarks", "bot", "-h", "--help"}:
+    if arguments and arguments[0] not in {"sync", "benchmarks", "bot", "chat", "-h", "--help"}:
         try:
             return _run_csv_command(arguments)
         except (OSError, ValueError, sqlite3.Error, RuntimeError) as error:
@@ -134,7 +198,27 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ValueError("Set TELEGRAM_BOT_TOKEN to the token from @BotFather.")
             from . import telegram_bot
 
-            telegram_bot.run(token, args.database, _today_in_manila)
+            key = os.environ.get("GEMINI_API_KEY", "").strip()
+            if key:
+                service = _build_chat(key)
+                telegram_bot.run(
+                    token,
+                    args.database,
+                    _today_in_manila,
+                    chat=service,
+                    secrets=(key,),
+                )
+            else:
+                print(
+                    "Note: GEMINI_API_KEY is not set, so typed messages will "
+                    "point to /find.",
+                    file=sys.stderr,
+                )
+                telegram_bot.run(token, args.database, _today_in_manila)
+            return 0
+
+        if args.command == "chat":
+            _run_chat_repl(args.database)
             return 0
 
         spots = load_spots_from_database(args.database)
