@@ -2,7 +2,7 @@
 
 The conversation lives in ``bot_flow``; this module only translates between
 Telegram updates and screens, and reads the SQLite snapshot on every update so
-a fresh sync is picked up without restarting the bot. Messages are plain text.
+a fresh sync is picked up without restarting the bot. Messages are Telegram HTML.
 """
 
 import logging
@@ -12,6 +12,7 @@ from datetime import date
 from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
 from telegram.error import BadRequest, InvalidToken, TelegramError
 from telegram.ext import (
     Application,
@@ -19,6 +20,7 @@ from telegram.ext import (
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
+    Defaults,
     MessageHandler,
     filters,
 )
@@ -194,7 +196,8 @@ def build_application(
     response is sent. ``updater=False`` drops polling support for webhooks.
     """
     handlers = BotHandlers(load_spots, today_fn, chat)
-    builder = ApplicationBuilder().token(token)
+    # Every screen is Telegram HTML (see bot_text).
+    builder = ApplicationBuilder().token(token).defaults(Defaults(parse_mode=ParseMode.HTML))
     if not updater:
         builder = builder.updater(None)
     app = builder.build()

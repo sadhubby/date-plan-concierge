@@ -108,6 +108,12 @@ class MarkupAndLoaderTests(unittest.TestCase):
             replace_spots(path, SPOTS)
             self.assertEqual(spot_loader(path)(), SPOTS)
 
+    def test_application_defaults_to_html(self):
+        from telegram.constants import ParseMode
+
+        app = build_application("123456:TEST", lambda: SPOTS, lambda: TODAY)
+        self.assertEqual(app.bot.defaults.parse_mode, ParseMode.HTML)
+
     def test_build_application_registers_commands(self):
         app = build_application("123456:TEST", lambda: SPOTS, lambda: TODAY)
         commands = set()

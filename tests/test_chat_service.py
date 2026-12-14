@@ -76,7 +76,7 @@ class ChatServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             second.text,
-            "Searching: Cafe · BGC · up to PHP 300 per person\n\n" + format_results(expected),
+            "<i>Searching: Cafe · BGC · up to PHP 300 per person</i>\n\n" + format_results(expected),
         )
         self.assertEqual(json.loads(self.reader.prompts[1])["current_search"]["category"], "Cafe")
 

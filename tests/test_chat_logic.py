@@ -219,7 +219,7 @@ class ChatLogicTurnTests(unittest.TestCase):
         turn = Turn(ChatState(ChatSearch(category="Cafe", area="BGC")), "results", ('The sheet has no area "Cebu".',))
         expected = format_results(search(SPOTS, SpotQuery(categories=frozenset({"Cafe"}), area="BGC", dates=(TODAY,))))
         self.assertEqual(render_turn(turn, SPOTS, TODAY, first=True), Screen(
-            "\n\n".join((NOTICE_TEXT, 'The sheet has no area "Cebu".', "Searching: Cafe · BGC", expected)),
+            "\n\n".join((NOTICE_TEXT, 'The sheet has no area "Cebu".', "<i>Searching: Cafe · BGC</i>", expected)),
             ((Button("New search", NEW_SEARCH),),)))
 
     def test_render_other_kinds_without_notice(self):
@@ -363,3 +363,11 @@ class PriceRangeChatTests(unittest.TestCase):
     def test_instruction_mentions_min_amount(self):
         for word in ("min_amount", '"over"', '"from"', "1000 but above 500"):
             self.assertIn(word, SYSTEM_INSTRUCTION)
+
+
+class RenderEscapingTests(unittest.TestCase):
+    def test_render_escapes_user_text(self):
+        turn = Turn(ChatState(ChatSearch(landmark="<b>x</b>")), "results", ('The sheet has no category "a&b".',))
+        text = render_turn(turn, SPOTS, TODAY, first=False).text
+        self.assertIn("<i>Searching: anything · near &lt;b&gt;x&lt;/b&gt;</i>", text)
+        self.assertIn("a&amp;b", text)

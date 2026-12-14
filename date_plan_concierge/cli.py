@@ -213,7 +213,7 @@ def _run_chat_repl(database: Path) -> None:
     if not key:
         raise ValueError("Set GEMINI_API_KEY to use the chat command.")
     service = _build_chat(key)
-    from .bot_text import UNAVAILABLE_TEXT
+    from .bot_text import UNAVAILABLE_TEXT, plain_text
 
     with asyncio.Runner() as runner:
         while True:
@@ -235,7 +235,7 @@ def _run_chat_repl(database: Path) -> None:
                 )
             except KeyboardInterrupt:
                 return
-            print(screen.text)
+            print(plain_text(screen.text))
             print()
 
 

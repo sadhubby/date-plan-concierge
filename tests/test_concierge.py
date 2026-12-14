@@ -422,6 +422,24 @@ class ConciergeTests(unittest.TestCase):
         self.assertIn(NOTICE_TEXT, stdout.getvalue())
         self.assertIn(OTHER_TEXT, stdout.getvalue())
 
+    def test_chat_command_prints_results_as_plain_text(self) -> None:
+        class FakeReader:
+            async def read(self, prompt: str) -> dict:
+                return {"intent": "search"}
+
+        stdout = StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "spots.sqlite3"
+            replace_spots(database, [make_spot(name="Kape & Co")])
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "gem"}, clear=True), \
+                 patch("date_plan_concierge.chat_service.build_chat_service",
+                       return_value=self._chat_service(FakeReader())), \
+                 patch("builtins.input", side_effect=["cafes", EOFError]), \
+                 redirect_stdout(stdout):
+                self.assertEqual(main(["chat", "--database", str(database)]), 0)
+        self.assertIn("Kape & Co · BGC", stdout.getvalue())
+        self.assertNotIn("<b>", stdout.getvalue())
+
     def _chat_service(self, reader) -> ChatService:
         return ChatService(
             reader,
@@ -582,7 +600,9 @@ class MapLinkTests(unittest.TestCase):
         spot = make_spot(map_link="https://maps.app.goo.gl/abc")
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "spots.sqlite3"
-            with sqlite3.connect(database) as connection:
-                connection.execute("CREATE TABLE spots (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+            connection = sqlite3.connect(database)
+            connection.execute("CREATE TABLE spots (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+            connection.commit()
+            connection.close()
             replace_spots(database, [spot])
             self.assertEqual(load_spots_from_database(database), [spot])

@@ -18,6 +18,7 @@ from .bot_text import (
     OTHER_TEXT,
     RESET_TEXT,
     TEXT_BUDGET,
+    escape_text,
     format_results,
 )
 from .matching import is_active, next_weekend, normalize
@@ -427,11 +428,11 @@ def render_turn(
 ) -> Screen:
     """Build the reply for a turn from fixed bot text; the model writes none."""
     parts: list[str] = [NOTICE_TEXT] if first else []
-    parts.extend(turn.dropped)
+    parts.extend(escape_text(note) for note in turn.dropped)
     buttons: tuple[tuple[Button, ...], ...] = ()
     search = turn.state.search if turn.state else ChatSearch()
     if turn.kind == "results":
-        parts.append(describe(search, today))
+        parts.append(f"<i>{escape_text(describe(search, today))}</i>")
         prefix = "\n\n".join(parts) + "\n\n"
         result = run_search(spots, to_query(search, today))
         parts.append(format_results(result, budget=max(TEXT_BUDGET - len(prefix), 0)))
