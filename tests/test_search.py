@@ -79,6 +79,18 @@ class SearchTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 SpotQuery(budget=Decimal("500"), basis=basis)
 
+    def test_query_with_minimum_requires_basis(self):
+        with self.assertRaises(ValueError):
+            SpotQuery(budget_min=Decimal("500"))
+
+    def test_search_minimum_notes(self):
+        crosses_min = make_spot(id="A", min_spend_php=Decimal("400"), max_spend_php=Decimal("800"))
+        crosses_max = make_spot(id="B", min_spend_php=Decimal("600"), max_spend_php=Decimal("1200"))
+        query = SpotQuery(budget=Decimal("1000"), basis="per item", budget_min=Decimal("500"))
+        notes = {m.spot.id: m.notes for m in search([crosses_min, crosses_max], query).matches}
+        self.assertEqual(notes["A"], ("price range crosses your minimum",))
+        self.assertEqual(notes["B"], ("price range crosses budget",))
+
     def test_dates_filter_popups_but_not_permanent_spots(self):
         permanent = make_spot(id="A")
         covering = make_spot(id="B", is_temporary=True, start_date=SAT, end_date=SAT)

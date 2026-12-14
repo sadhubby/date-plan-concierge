@@ -221,7 +221,7 @@ class BotFlowTests(unittest.TestCase):
             "No limit",
             spots,
         )
-        self.assertIn("Cafe Popup (BGC)", results.text)
+        self.assertIn("<b>Cafe Popup</b> · BGC", results.text)
         self.assertNotIn("Old Cafe Popup", results.text)
 
     def test_new_search_returns_start_screen(self):

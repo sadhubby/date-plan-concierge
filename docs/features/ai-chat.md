@@ -3,6 +3,11 @@
 Status: Complete
 Last Updated: 2026-12-14
 
+> **Updated by** [conversational-replies.md](conversational-replies.md):
+> Gemini now writes a short line above typed replies, answers questions
+> about the results shown (`question` intent), and typed searches take a
+> price range. Where this page and that one differ, that one wins.
+
 ## Overview
 
 Step 3 of the roadmap. People can type to the Telegram bot in plain words
@@ -35,8 +40,10 @@ built in steps 1 and 2.
   `docs/features/hosting.md`).
 - **Non-goal:** group-chat behavior beyond what works by default.
 - **Anti-goal:** the bot asserting anything the sheet does not record. The
-  model never writes reply text shown to users; all bot sentences come from
-  fixed templates in code, and results come from `format_results()`. A
+  model writes only one short line (1–3 sentences) above a reply, from the
+  sheet facts of the spots shown (see `conversational-replies.md`); every
+  other bot sentence comes from fixed templates in code, and results come
+  from `format_results()`. A
   request for something the sheet does not record ("chill", "romantic")
   matches only spots tagged that way, and otherwise the bot says it can't
   tell from the sheet.
@@ -133,7 +140,8 @@ Bot: Okay, starting fresh. What are you looking for?
 
 ## Limits
 
-- Per chat: at most 20 typed messages per hour reach Gemini.
+- Per chat: at most 40 Gemini calls per hour. A typed message makes up to
+  two (reading it, then writing the line), so about 20 messages.
 - Whole bot: at most 10 Gemini calls per minute and 200 per day (Asia/Manila
   day), both settings, set below the free-tier quota once it's known.
 - Beyond either limit the bot replies that typed messages are busy right now
@@ -143,7 +151,9 @@ Bot: Okay, starting fresh. What are you looking for?
   allowlist, since the owner wants the bot open to others.)*
 - Gemini errors of any kind (missing key, rate limit, timeout, bad output)
   give the same "I can't read typed messages right now, tap /find" reply and
-  are logged without message text. A Gemini call times out after 15 seconds.
+  are logged without message text. Reading a message times out after 15 seconds; writing the reply line
+  after 10 (see `conversational-replies.md`, where a failed line is simply
+  left out).
 
 ## Technical specs
 

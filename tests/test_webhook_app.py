@@ -213,6 +213,15 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
             async def read(self, prompt):
                 return {"intent": "other"}
 
+        class Writer:
+            def __init__(self):
+                self.prompts = []
+
+            async def write(self, prompt):
+                self.prompts.append(prompt)
+                return "Hi there!"
+
+        writer = Writer()
         env = {**ENV, "GEMINI_API_KEY": "gemini-test-key"}
         me = User(id=1, is_bot=True, first_name="Bot", username="test_bot")
         with patch.object(Bot, "get_me", AsyncMock(return_value=me)), patch.object(
@@ -220,7 +229,9 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
         ) as send_message:
             app = webhook_app.create_app(
                 env,
-                build=lambda: webhook_app.build_bot(env, client=client, reader=Reader()),
+                build=lambda: webhook_app.build_bot(
+                    env, client=client, reader=Reader(), writer=writer
+                ),
             )
             status, _ = await call(app, body=text_update(), events=events)
 
@@ -234,6 +245,8 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertLess(events.index("send_message"), first_response)
         self.assertTrue(any(c[0] == "INCR" for c in fake.commands))
+        self.assertEqual(len(writer.prompts), 1)
+        self.assertTrue(send_message.await_args.kwargs["text"].endswith("\n\nHi there!"))
 
     async def test_one_upstash_connection_pool_per_request(self):
         """A typed message makes several Upstash calls; they share one
@@ -266,13 +279,20 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
                 async def read(self, prompt):
                     return {"intent": "other"}
 
+            class Writer:
+                async def write(self, prompt):
+                    return "Hi there!"
+
             env = {**ENV, "GEMINI_API_KEY": "gemini-test-key"}
             me = User(id=1, is_bot=True, first_name="Bot", username="test_bot")
             with patch.object(Bot, "get_me", AsyncMock(return_value=me)), patch.object(
                 Bot, "send_message", AsyncMock()
             ) as send_message:
                 app = webhook_app.create_app(
-                    env, build=lambda: webhook_app.build_bot(env, reader=Reader())
+                    env,
+                    build=lambda: webhook_app.build_bot(
+                        env, reader=Reader(), writer=Writer()
+                    ),
                 )
                 status, _ = await call(app, body=text_update())
 

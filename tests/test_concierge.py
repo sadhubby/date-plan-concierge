@@ -221,7 +221,7 @@ class ConciergeTests(unittest.TestCase):
             service.values_resource.request_arguments,
             {
                 "spreadsheetId": "spreadsheet-id",
-                "range": "'Spot'!A:R",
+                "range": "'Spot'!A:Z",
                 "valueRenderOption": "FORMATTED_VALUE",
             },
         )
@@ -422,6 +422,24 @@ class ConciergeTests(unittest.TestCase):
         self.assertIn(NOTICE_TEXT, stdout.getvalue())
         self.assertIn(OTHER_TEXT, stdout.getvalue())
 
+    def test_chat_command_prints_results_as_plain_text(self) -> None:
+        class FakeReader:
+            async def read(self, prompt: str) -> dict:
+                return {"intent": "search"}
+
+        stdout = StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "spots.sqlite3"
+            replace_spots(database, [make_spot(name="Kape & Co")])
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "gem"}, clear=True), \
+                 patch("date_plan_concierge.chat_service.build_chat_service",
+                       return_value=self._chat_service(FakeReader())), \
+                 patch("builtins.input", side_effect=["cafes", EOFError]), \
+                 redirect_stdout(stdout):
+                self.assertEqual(main(["chat", "--database", str(database)]), 0)
+        self.assertIn("Kape & Co · BGC", stdout.getvalue())
+        self.assertNotIn("<b>", stdout.getvalue())
+
     def _chat_service(self, reader) -> ChatService:
         return ChatService(
             reader,
@@ -516,3 +534,75 @@ class ConciergeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PriceRangeTests(unittest.TestCase):
+    def classify(self, low, high, budget, minimum, *, min_inclusive=True):
+        from tests.factories import make_spot
+
+        spot = make_spot(
+            min_spend_php=None if low is None else Decimal(low),
+            max_spend_php=None if high is None else Decimal(high),
+            spend_basis="per item",
+        )
+        return classify_price(
+            spot,
+            None if budget is None else Decimal(budget),
+            "per item",
+            minimum=None if minimum is None else Decimal(minimum),
+            min_inclusive=min_inclusive,
+        )
+
+    def test_minimum_worked_example(self) -> None:
+        self.assertEqual(self.classify("500", "1000", "1000", "500", min_inclusive=False), "possible")
+        self.assertEqual(self.classify("100", "500", "1000", "500", min_inclusive=False), "no_match")
+        self.assertEqual(self.classify("625", "1000", "1000", "500", min_inclusive=False), "definite")
+
+    def test_inclusive_minimum_counts_equal_amount(self) -> None:
+        self.assertEqual(self.classify("500", "1000", "1000", "500"), "definite")
+
+    def test_minimum_only(self) -> None:
+        self.assertEqual(self.classify("2000", "3000", None, "1500"), "definite")
+        self.assertEqual(self.classify("1000", "2000", None, "1500"), "possible")
+        self.assertEqual(self.classify("500", "1000", None, "1500"), "no_match")
+
+    def test_one_sided_prices_with_minimum(self) -> None:
+        self.assertEqual(self.classify(None, "400", None, "500"), "no_match")
+        self.assertEqual(self.classify(None, "800", None, "500"), "possible")
+        self.assertEqual(self.classify("300", None, None, "500"), "possible")
+
+    def test_maximum_only_unchanged(self) -> None:
+        self.assertEqual(self.classify(None, "400", "300", None), "no_match")
+        self.assertEqual(self.classify("100", None, "300", None), "possible")
+        self.assertEqual(self.classify(None, "200", "300", None), "definite")
+
+
+class MapLinkTests(unittest.TestCase):
+    def rows(self, with_column: bool):
+        from date_plan_concierge.spot_parser import parse_spot_rows
+
+        headers = list(HEADERS) + (["map_link"] if with_column else [])
+        row = dict.fromkeys(headers, "")
+        row.update({"id": "SP-1", "name": "Hooga", "spend_basis": "per item", "status": "Active"})
+        if with_column:
+            row["map_link"] = "https://maps.app.goo.gl/abc"
+        return parse_spot_rows([headers, [row[h] for h in headers]])
+
+    def test_parser_reads_optional_map_link(self) -> None:
+        self.assertEqual(self.rows(True)[0].map_link, "https://maps.app.goo.gl/abc")
+
+    def test_parser_without_map_link_column(self) -> None:
+        self.assertEqual(self.rows(False)[0].map_link, "")
+
+    def test_replace_spots_upgrades_old_table(self) -> None:
+        from tests.factories import make_spot
+
+        spot = make_spot(map_link="https://maps.app.goo.gl/abc")
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "spots.sqlite3"
+            connection = sqlite3.connect(database)
+            connection.execute("CREATE TABLE spots (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+            connection.commit()
+            connection.close()
+            replace_spots(database, [spot])
+            self.assertEqual(load_spots_from_database(database), [spot])

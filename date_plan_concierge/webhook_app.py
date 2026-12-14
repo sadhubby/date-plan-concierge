@@ -18,7 +18,7 @@ from telegram import Update
 from . import settings
 from .chat_service import ChatService, MessageReader
 from .cloud_store import UpstashChatMemory, UpstashRateLimits, UpstashSpotSource
-from .gemini_reader import GeminiReader
+from .gemini_reader import GeminiReader, GeminiWriter, ReplyWriter
 from .telegram_bot import build_application, configure_logging
 from .upstash import UpstashClient
 
@@ -66,6 +66,7 @@ def build_bot(
     *,
     client: UpstashClient | None = None,
     reader: MessageReader | None = None,
+    writer: ReplyWriter | None = None,
 ) -> _RequestBot:
     """Build a webhook-ready bot backed by Upstash, for one request.
 
@@ -94,6 +95,7 @@ def build_bot(
                     per_day=gemini.per_day,
                     today_fn=settings.today_in_manila,
                 ),
+                writer or GeminiWriter(gemini.api_key, gemini.model),
             )
         source = UpstashSpotSource(client)
         app = build_application(

@@ -91,3 +91,45 @@ class CodecTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodecMinimumTests(unittest.TestCase):
+    def test_state_round_trips_minimum(self):
+        state = ChatState(ChatSearch(budget_min=Decimal("500"), min_inclusive=False, basis="per item"))
+        self.assertEqual(state_from_dict(json.loads(json.dumps(state_to_dict(state)))), state)
+
+    def test_old_state_without_minimum_loads(self):
+        data = state_to_dict(ChatState(ChatSearch(budget=Decimal("300"), basis="per person")))
+        del data["search"]["budget_min"]
+        del data["search"]["min_inclusive"]
+        loaded = state_from_dict(data)
+        self.assertEqual((loaded.search.budget_min, loaded.search.min_inclusive), (None, True))
+
+
+class CodecMapLinkTests(unittest.TestCase):
+    def test_snapshot_without_map_link_loads(self):
+        data = spot_to_dict(make_spot(map_link="https://x"))
+        del data["map_link"]
+        self.assertEqual(spot_from_dict(data).map_link, "")
+
+    def test_spot_round_trips_map_link(self):
+        spot = make_spot(map_link="https://x")
+        self.assertEqual(spot_from_dict(spot_to_dict(spot)), spot)
+
+    def test_snapshot_with_unknown_field_rejected(self):
+        data = spot_to_dict(make_spot())
+        data["surprise"] = "x"
+        with self.assertRaises(ValueError):
+            spot_from_dict(data)
+
+
+class CodecShownTests(unittest.TestCase):
+    def test_state_round_trips_shown(self):
+        state = ChatState(ChatSearch(budget=Decimal("800")), pending="basis",
+                          shown=ChatSearch(category="Cafe", budget_min=Decimal("500"), basis="per item"))
+        self.assertEqual(state_from_dict(json.loads(json.dumps(state_to_dict(state)))), state)
+
+    def test_old_state_without_shown_loads(self):
+        data = state_to_dict(ChatState(ChatSearch(category="Cafe")))
+        del data["shown"]
+        self.assertIsNone(state_from_dict(data).shown)

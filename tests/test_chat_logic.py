@@ -10,10 +10,12 @@ from date_plan_concierge.bot_text import (
     ASK_BASIS_TEXT,
     NOTICE_TEXT,
     OTHER_TEXT,
+    QUESTION_DOWN_TEXT,
     RESET_TEXT,
     format_results,
 )
 from date_plan_concierge.chat_logic import (
+    turn_search,
     SYSTEM_INSTRUCTION,
     ChatState,
     Turn,
@@ -62,7 +64,7 @@ class ChatLogicReadingTests(unittest.TestCase):
     def test_reading_schema_is_plain_json_schema_with_enums(self):
         self.assertNotIn("nullable", json.dumps(READING_SCHEMA))
         props = READING_SCHEMA["properties"]
-        self.assertEqual(props["intent"]["enum"], ["search", "reset", "other"])
+        self.assertEqual(props["intent"]["enum"], ["search", "reset", "other", "question"])
         self.assertEqual(props["tags_mode"]["enum"], ["add", "replace"])
         self.assertEqual(props["basis"]["enum"], [*BASES, None])
         self.assertEqual(props["comparison"]["enum"], ["under", "up_to", None])
@@ -165,7 +167,8 @@ def read(**fields):
 class ChatLogicTurnTests(unittest.TestCase):
     def test_first_request_sets_sheet_labels_and_shows_results(self):
         turn = apply_reading(None, read(category="cafe", area="bgc", landmark=" Rockwell Center "), OPTIONS, TODAY)
-        self.assertEqual(turn, Turn(ChatState(ChatSearch(category="Cafe", area="BGC", landmark="Rockwell Center")), "results", ()))
+        found = ChatSearch(category="Cafe", area="BGC", landmark="Rockwell Center")
+        self.assertEqual(turn, Turn(ChatState(found, shown=found), "results", ()))
 
     def test_follow_up_changes_only_named_fields(self):
         state = ChatState(ChatSearch(category="Cafe", area="BGC", budget=Decimal("300"), basis="per person"))
@@ -181,7 +184,8 @@ class ChatLogicTurnTests(unittest.TestCase):
         asked = apply_reading(None, read(category="Cafe", amount=Decimal("300")), OPTIONS, TODAY)
         self.assertEqual((asked.kind, asked.state.pending), ("ask_basis", "basis"))
         done = apply_reading(asked.state, read(basis="per person"), OPTIONS, TODAY)
-        self.assertEqual(done, Turn(ChatState(ChatSearch(category="Cafe", budget=Decimal("300"), basis="per person")), "results", ()))
+        found = ChatSearch(category="Cafe", budget=Decimal("300"), basis="per person")
+        self.assertEqual(done, Turn(ChatState(found, shown=found), "results", ()))
 
     def test_budget_word_without_amount_asks_for_amount(self):
         state = ChatState(ChatSearch(category="Cafe", budget=Decimal("300"), basis="per person"))
@@ -219,7 +223,7 @@ class ChatLogicTurnTests(unittest.TestCase):
         turn = Turn(ChatState(ChatSearch(category="Cafe", area="BGC")), "results", ('The sheet has no area "Cebu".',))
         expected = format_results(search(SPOTS, SpotQuery(categories=frozenset({"Cafe"}), area="BGC", dates=(TODAY,))))
         self.assertEqual(render_turn(turn, SPOTS, TODAY, first=True), Screen(
-            "\n\n".join((NOTICE_TEXT, 'The sheet has no area "Cebu".', "Searching: Cafe · BGC", expected)),
+            "\n\n".join((NOTICE_TEXT, 'The sheet has no area "Cebu".', "<i>Searching: Cafe · BGC</i>", expected)),
             ((Button("New search", NEW_SEARCH),),)))
 
     def test_render_other_kinds_without_notice(self):
@@ -290,3 +294,166 @@ class ChatLogicTurnTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PriceRangeChatTests(unittest.TestCase):
+    def test_parse_min_amount(self):
+        reading = parse_reading({"intent": "search", "min_amount": 500, "min_comparison": "over"})
+        self.assertEqual((reading.min_amount, reading.min_comparison), (Decimal("500"), "over"))
+        for bad in ({"min_amount": -1}, {"min_amount": 10_000_001}, {"min_comparison": "above"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse_reading({"intent": "search", **bad})
+
+    def test_apply_range(self):
+        turn = apply_reading(
+            None,
+            read(amount=Decimal("1000"), comparison="up_to", min_amount=Decimal("500"),
+                 min_comparison="over", basis="per item"),
+            OPTIONS, TODAY,
+        )
+        self.assertEqual(turn.kind, "results")
+        self.assertEqual(
+            turn.state.search,
+            ChatSearch(budget=Decimal("1000"), inclusive=True, budget_min=Decimal("500"),
+                       min_inclusive=False, basis="per item"),
+        )
+
+    def test_apply_min_without_basis_asks_basis(self):
+        turn = apply_reading(None, read(min_amount=Decimal("500")), OPTIONS, TODAY)
+        self.assertEqual((turn.kind, turn.state.pending), ("ask_basis", "basis"))
+
+    def test_new_max_keeps_min(self):
+        state = ChatState(ChatSearch(budget_min=Decimal("500"), budget=Decimal("1000"), basis="per item"))
+        turn = apply_reading(state, read(amount=Decimal("800")), OPTIONS, TODAY)
+        self.assertEqual((turn.state.search.budget, turn.state.search.budget_min), (Decimal("800"), Decimal("500")))
+
+    def test_clear_budget_clears_both_ends(self):
+        state = ChatState(ChatSearch(budget=Decimal("1000"), inclusive=False, budget_min=Decimal("500"),
+                                     min_inclusive=False, basis="per item"))
+        turn = apply_reading(state, read(clear=frozenset({"budget"})), OPTIONS, TODAY)
+        self.assertEqual(turn.state.search, ChatSearch())
+
+    def test_budget_word_with_min_only_does_not_ask_amount(self):
+        turn = apply_reading(None, read(budget_word=True, min_amount=Decimal("500"), basis="per item"), OPTIONS, TODAY)
+        self.assertEqual(turn.kind, "results")
+
+    def test_budget_phrase_ranges(self):
+        cases = [
+            (ChatSearch(budget_min=Decimal("500"), budget=Decimal("1000"), basis="per item"), "PHP 500–1,000 per item"),
+            (ChatSearch(budget_min=Decimal("500"), min_inclusive=False, budget=Decimal("1000"), basis="per item"),
+             "over PHP 500, up to PHP 1,000 per item"),
+            (ChatSearch(budget_min=Decimal("1500"), basis="per person"), "from PHP 1,500 per person"),
+            (ChatSearch(budget_min=Decimal("500"), min_inclusive=False, basis="per item"), "over PHP 500 per item"),
+            (ChatSearch(budget=Decimal("1000"), basis="per item"), "up to PHP 1,000 per item"),
+        ]
+        for search_, phrase in cases:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(budget_phrase(search_), phrase)
+
+    def test_describe_shows_minimum_only_budget(self):
+        self.assertIn("from PHP 1,500 per person", describe(ChatSearch(budget_min=Decimal("1500"), basis="per person"), TODAY))
+
+    def test_to_query_passes_minimum(self):
+        query = to_query(ChatSearch(budget_min=Decimal("500"), min_inclusive=False, basis="per item"), TODAY)
+        self.assertEqual((query.budget_min, query.min_inclusive), (Decimal("500"), False))
+
+    def test_build_prompt_includes_minimum(self):
+        state = ChatState(ChatSearch(budget_min=Decimal("500"), min_inclusive=False, basis="per item"))
+        current = json.loads(build_prompt("hi", state, OPTIONS, TODAY))["current_search"]
+        self.assertEqual((current["budget_min"], current["min_inclusive"]), ("500", False))
+        empty = json.loads(build_prompt("hi", None, OPTIONS, TODAY))["current_search"]
+        self.assertIsNone(empty["budget_min"])
+
+    def test_instruction_mentions_min_amount(self):
+        for word in ("min_amount", '"over"', '"from"', "1000 but above 500"):
+            self.assertIn(word, SYSTEM_INSTRUCTION)
+
+
+class RenderEscapingTests(unittest.TestCase):
+    def test_render_escapes_user_text(self):
+        turn = Turn(ChatState(ChatSearch(landmark="<b>x</b>")), "results", ('The sheet has no category "a&b".',))
+        text = render_turn(turn, SPOTS, TODAY, first=False).text
+        self.assertIn("<i>Searching: anything · near &lt;b&gt;x&lt;/b&gt;</i>", text)
+        self.assertIn("a&amp;b", text)
+
+
+S0 = ChatSearch(category="Cafe", area="Makati")
+S1 = ChatSearch(category="Cafe", area="Makati", budget=Decimal("800"))
+
+
+class QuestionTests(unittest.TestCase):
+    def test_question_keeps_state_and_pending(self):
+        state = ChatState(S1, pending="basis", shown=S0)
+        turn = apply_reading(state, Reading(intent="question"), OPTIONS, TODAY)
+        self.assertEqual(turn, Turn(state, "question", ()))
+        self.assertEqual(apply_reading(None, Reading(intent="question"), OPTIONS, TODAY), Turn(ChatState(), "question", ()))
+
+    def test_results_set_shown(self):
+        turn = apply_reading(None, read(category="Cafe"), OPTIONS, TODAY)
+        self.assertEqual(turn.state.shown, turn.state.search)
+
+    def test_ask_basis_keeps_previous_shown(self):
+        state = ChatState(S0, shown=S0)
+        turn = apply_reading(state, read(amount=Decimal("800")), OPTIONS, TODAY)
+        self.assertEqual((turn.kind, turn.state.shown), ("ask_basis", S0))
+
+    def test_turn_search(self):
+        state = ChatState(S1, shown=S0)
+        self.assertEqual(turn_search(Turn(state, "results", ())), S1)
+        self.assertEqual(turn_search(Turn(state, "question", ())), S0)
+        self.assertIsNone(turn_search(Turn(ChatState(S1), "question", ())))
+        for kind in ("other", "ask_basis", "ask_amount"):
+            self.assertIsNone(turn_search(Turn(state, kind, ())))
+        self.assertIsNone(turn_search(Turn(None, "reset", ())))
+
+    def test_render_question_without_line(self):
+        shown = render_turn(Turn(ChatState(shown=S0), "question", ()), SPOTS, TODAY, first=False)
+        self.assertEqual(shown, Screen(QUESTION_DOWN_TEXT, ()))
+        none = render_turn(Turn(ChatState(), "question", ()), SPOTS, TODAY, first=False)
+        self.assertEqual(none, Screen(OTHER_TEXT, ()))
+
+    def test_render_question_with_line(self):
+        screen = render_turn(Turn(ChatState(shown=S0), "question", ()), SPOTS, TODAY, first=False, line="Because <it> fits.")
+        self.assertEqual(screen, Screen("Because &lt;it&gt; fits.", ()))
+
+    def test_instruction_defines_question(self):
+        self.assertIn('"question"', SYSTEM_INSTRUCTION)
+        self.assertIn("why is", SYSTEM_INSTRUCTION)
+
+
+class RenderLineTests(unittest.TestCase):
+    def test_render_results_with_line(self):
+        turn = Turn(ChatState(ChatSearch(category="Cafe")), "results", ('The sheet has no area "Cebu".',))
+        screen = render_turn(turn, SPOTS, TODAY, first=True, line="Two cafes for you!")
+        expected = format_results(search(SPOTS, SpotQuery(categories=frozenset({"Cafe"}), dates=(TODAY,))))
+        self.assertEqual(screen.text, "\n\n".join((
+            NOTICE_TEXT, 'The sheet has no area "Cebu".', "Two cafes for you!",
+            "<i>Searching: Cafe</i>", expected)))
+        self.assertEqual(screen.buttons, ((Button("New search", NEW_SEARCH),),))
+
+    def test_render_line_is_escaped(self):
+        turn = Turn(ChatState(ChatSearch()), "results", ())
+        text = render_turn(turn, SPOTS, TODAY, first=False, line="<a href='x'>y</a> & z").text
+        self.assertTrue(text.startswith("&lt;a href='x'&gt;y&lt;/a&gt; &amp; z\n\n<i>Searching"))
+
+    def test_render_other_with_line(self):
+        self.assertEqual(render_turn(Turn(ChatState(), "other", ()), SPOTS, TODAY, first=False, line="Hi there!"),
+                         Screen("Hi there!", ()))
+
+    def test_line_ignored_for_fixed_kinds(self):
+        turn = Turn(ChatState(pending="basis"), "ask_basis", ())
+        self.assertEqual(render_turn(turn, SPOTS, TODAY, first=False, line="x").text, ASK_BASIS_TEXT)
+
+
+class FreshBudgetTests(unittest.TestCase):
+    def test_fresh_budget_keeps_basis_unless_restated(self):
+        state = ChatState(ChatSearch(budget=Decimal("1000"), budget_min=Decimal("500"), basis="per item"))
+        turn = apply_reading(state, read(clear=frozenset({"budget"}), amount=Decimal("500")), OPTIONS, TODAY)
+        self.assertEqual(turn.kind, "results")
+        self.assertEqual((turn.state.search.budget, turn.state.search.budget_min, turn.state.search.basis),
+                         (Decimal("500"), None, "per item"))
+
+    def test_clearing_budget_alone_still_clears_basis(self):
+        state = ChatState(ChatSearch(budget=Decimal("1000"), basis="per item"))
+        turn = apply_reading(state, read(clear=frozenset({"budget"})), OPTIONS, TODAY)
+        self.assertIsNone(turn.state.search.basis)

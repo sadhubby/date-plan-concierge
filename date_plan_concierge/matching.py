@@ -38,27 +38,51 @@ def explicitly_at_landmark(spot: Spot, landmark: str) -> bool:
 
 def classify_price(
     spot: Spot,
-    budget: Decimal,
+    budget: Decimal | None,
     requested_basis: str,
     *,
     inclusive: bool = True,
+    minimum: Decimal | None = None,
+    min_inclusive: bool = True,
 ) -> PriceClassification:
-    """Classify a listing's price range against a budget on the same spend basis."""
+    """Classify a listing's price range against a budget on the same spend basis.
+
+    ``budget`` is the maximum and ``minimum`` the lowest price wanted; either
+    may be ``None``. A missing end of the listing's range is unknown, never
+    assumed, so it can only make a match "possible".
+    """
     if normalize(spot.spend_basis) != normalize(requested_basis):
         return "incomparable"
-    if spot.min_spend_php is None and spot.max_spend_php is None:
+    low, high = spot.min_spend_php, spot.max_spend_php
+    if low is None and high is None:
         return "unknown"
-
-    within_budget = (
-        (lambda amount: amount <= budget)
-        if inclusive
-        else (lambda amount: amount < budget)
+    if low is not None and not under_maximum(low, budget, inclusive):
+        return "no_match"
+    if low is None and not under_maximum(high, budget, inclusive):
+        return "no_match"
+    if high is not None and not over_minimum(high, minimum, min_inclusive):
+        return "no_match"
+    max_ok = budget is None or (
+        high is not None and under_maximum(high, budget, inclusive)
     )
-    if spot.max_spend_php is not None and within_budget(spot.max_spend_php):
-        return "definite"
-    if spot.min_spend_php is not None and within_budget(spot.min_spend_php):
-        return "possible"
-    return "no_match"
+    min_ok = minimum is None or (
+        low is not None and over_minimum(low, minimum, min_inclusive)
+    )
+    return "definite" if max_ok and min_ok else "possible"
+
+
+def under_maximum(amount: Decimal, budget: Decimal | None, inclusive: bool) -> bool:
+    """Whether ``amount`` is within the maximum; no maximum always passes."""
+    if budget is None:
+        return True
+    return amount <= budget if inclusive else amount < budget
+
+
+def over_minimum(amount: Decimal, minimum: Decimal | None, inclusive: bool) -> bool:
+    """Whether ``amount`` reaches the minimum; no minimum always passes."""
+    if minimum is None:
+        return True
+    return amount >= minimum if inclusive else amount > minimum
 
 
 def date_range_covers(spot: Spot, requested_date: date) -> bool:

@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS spots (
     notes TEXT NOT NULL,
     source_url TEXT NOT NULL,
     last_verified_on TEXT,
-    status TEXT NOT NULL
+    status TEXT NOT NULL,
+    map_link TEXT NOT NULL DEFAULT ''
 )
 """
 
@@ -35,15 +36,17 @@ _INSERT_SPOT = """
 INSERT INTO spots (
     id, name, category, area, location_detail, address_or_map_link,
     min_spend_php, max_spend_php, spend_basis, is_temporary, start_date,
-    end_date, schedule_notes, tags, notes, source_url, last_verified_on, status
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    end_date, schedule_notes, tags, notes, source_url, last_verified_on, status,
+    map_link
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 _SELECT_SPOTS = """
 SELECT
     id, name, category, area, location_detail, address_or_map_link,
     min_spend_php, max_spend_php, spend_basis, is_temporary, start_date,
-    end_date, schedule_notes, tags, notes, source_url, last_verified_on, status
+    end_date, schedule_notes, tags, notes, source_url, last_verified_on, status,
+    map_link
 FROM spots
 ORDER BY id
 """
@@ -73,6 +76,7 @@ def _spot_values(spot: Spot) -> tuple[object, ...]:
         spot.source_url,
         _date_text(spot.last_verified_on),
         spot.status,
+        spot.map_link,
     )
 
 
@@ -82,6 +86,9 @@ def replace_spots(database_path: Path, spots: list[Spot]) -> None:
     connection = sqlite3.connect(database_path)
     try:
         connection.execute("BEGIN IMMEDIATE")
+        # A full snapshot each time: recreating the table also upgrades
+        # snapshots written before a column was added.
+        connection.execute("DROP TABLE IF EXISTS spots")
         connection.execute(_CREATE_SPOTS_TABLE)
         connection.execute("DELETE FROM spots")
         connection.executemany(_INSERT_SPOT, (_spot_values(spot) for spot in spots))
@@ -117,6 +124,7 @@ def load_spots(database_path: Path) -> list[Spot]:
             source_url=row[15],
             last_verified_on=date.fromisoformat(row[16]) if row[16] is not None else None,
             status=row[17],
+            map_link=row[18],
         )
         for row in rows
     ]

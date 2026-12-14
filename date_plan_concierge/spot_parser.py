@@ -26,6 +26,8 @@ HEADERS = (
     "last_verified_on",
     "status",
 )
+# Columns the sheet may leave out; a missing one reads as empty.
+OPTIONAL_HEADERS = ("map_link",)
 
 
 def _cell_text(value: object) -> str:
@@ -87,7 +89,11 @@ def parse_spot_rows(rows: Iterable[Sequence[object]]) -> list[Spot]:
     if missing_headers:
         raise ValueError(f"Missing required columns: {', '.join(missing_headers)}")
 
-    column_indexes = {header: headers.index(header) for header in HEADERS}
+    column_indexes = {
+        header: headers.index(header)
+        for header in (*HEADERS, *OPTIONAL_HEADERS)
+        if header in headers
+    }
     spots = []
     for row_number, raw_row in enumerate(iterator, start=2):
         values = {
@@ -126,6 +132,7 @@ def parse_spot_rows(rows: Iterable[Sequence[object]]) -> list[Spot]:
                     values["last_verified_on"], "last_verified_on", row_number
                 ),
                 status=values["status"],
+                map_link=values.get("map_link", ""),
             )
         )
     return spots

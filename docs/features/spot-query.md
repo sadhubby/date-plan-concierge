@@ -1,7 +1,7 @@
 # Spot Query Layer
 
 Status: Complete
-Last Updated: 2026-12-13
+Last Updated: 2026-12-14
 
 ## Overview
 
@@ -48,6 +48,8 @@ class SpotQuery:
     budget: Decimal | None = None
     basis: str | None = None                   # required when budget is set
     budget_inclusive: bool = True              # False for "under"
+    budget_min: Decimal | None = None          # lowest price wanted
+    min_inclusive: bool = True                 # False for "above"/"over"
     dates: tuple[date, ...] | None = None      # e.g. (today,) or (sat, sun)
     popups_only: bool = False
 
@@ -67,8 +69,16 @@ Rules:
 
 - Only `Active` spots are considered (as today).
 - `None` / empty field = no filter on that field.
-- `budget` without `basis` raises `ValueError` (the basis must be chosen per
-  request, as in the current flows).
+- `budget` or `budget_min` without `basis` raises `ValueError` (the basis
+  must be chosen per request, as in the current flows).
+- Price range: with a minimum `M` and/or maximum `C` against a spot's
+  `[lo, hi]` (a missing end is unknown, never assumed):
+  - `no_match` when a recorded end proves the spot is out: `hi` fails `M`,
+    or `lo` fails `C` (or `hi` fails `C` when `lo` is missing);
+  - `definite` when every end a bound needs is recorded and passes;
+  - otherwise `possible`, with the note "price range crosses your minimum"
+    and/or "price range crosses budget".
+  With only a maximum this is the original rule.
 - Price: `classify_price()`; `no_match` is dropped, `definite`/`possible` go
   to `matches`, `incomparable`/`unknown` go to `needs_check` with a note
   naming the requested and recorded basis.

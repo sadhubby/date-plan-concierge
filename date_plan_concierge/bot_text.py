@@ -1,4 +1,12 @@
-"""Plain-text messages for the Telegram bot; no I/O and no Telegram imports."""
+"""Messages for the Telegram bot, as Telegram HTML; no I/O and no Telegram imports.
+
+Fixed texts contain no ``<``, ``>`` or ``&``. Text from the sheet goes
+through ``escape_text`` (or ``html.escape`` inside an attribute).
+"""
+
+import html
+import re
+from urllib.parse import urlsplit
 
 from .matching import format_price
 from .search import Match, SearchResult
@@ -17,6 +25,10 @@ RESET_TEXT = "Okay, starting fresh. What are you looking for?"
 OTHER_TEXT = (
     'I can search the spot list for you. Try "cheap cafe in BGC", '
     '"gifts near Rockwell" or "pop-ups this weekend", or tap /find.'
+)
+QUESTION_DOWN_TEXT = (
+    "I can't answer questions right now. Your search is still saved, so type a "
+    "change or tap /find."
 )
 BUSY_TEXT = (
     "I can't read more typed messages right now. Tap /find to search with buttons."
@@ -38,18 +50,66 @@ STALE_TEXT = "That button was out of date, so I'm starting your search again."
 TEXT_BUDGET = 3800
 
 
-def _format_spot(match: Match, prefix: str) -> str:
-    """Format one spot as up to three lines."""
+def escape_text(text: str) -> str:
+    """Escape text for Telegram HTML outside attributes."""
+    return html.escape(text, quote=False)
+
+
+def _map_link(url: str) -> str | None:
+    url = url.strip()
+    parts = urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        return None
+    if any(char.isspace() for char in url):
+        return None
+    return f'<a href="{html.escape(url, quote=True)}">Open in Maps</a>'
+
+
+def _format_spot(match: Match, label: str) -> str:
+    """Format one spot as a bold name line, a price line and optional extras."""
     spot = match.spot
-    area = f" ({spot.area})" if spot.area.strip() else ""
+    area = f" · {escape_text(spot.area.strip())}" if spot.area.strip() else ""
     price = format_price(spot)
     shown_notes = [note for note in match.notes if note != price]
-    notes = f" ({'; '.join(shown_notes)})" if prefix and shown_notes else ""
-    lines = [f"{prefix}{spot.name}{area} — {price}{notes}"]
-    for extra in (spot.location_detail, spot.address_or_map_link):
-        if extra.strip():
-            lines.append(extra)
+    notes = f" ({'; '.join(shown_notes)})" if label and shown_notes else ""
+    prefix = f"{label}: " if label else ""
+    lines = [
+        f"<b>{escape_text(spot.name)}</b>{area}",
+        escape_text(f"{prefix}{price}{notes}"),
+    ]
+    if spot.location_detail.strip():
+        lines.append(f"<i>{escape_text(spot.location_detail)}</i>")
+    if spot.address_or_map_link.strip():
+        lines.append(escape_text(spot.address_or_map_link))
+    link = _map_link(spot.map_link)
+    if link:
+        lines.append(link)
     return "\n".join(lines)
+
+
+def shown_candidates(result: SearchResult, limit: int = 10) -> list[tuple[Match, str]]:
+    """The spots a reply lists, in order, each with its label.
+
+    The label is ``""`` for a fit, ``"Might fit"`` or ``"Check price"``.
+    """
+    shown_matches = result.matches[:limit]
+    shown_checks = result.needs_check[: max(limit - len(shown_matches), 0)]
+    candidates = [
+        (match, "Might fit" if match.price == "possible" else "")
+        for match in shown_matches
+    ]
+    candidates += [(match, "Check price") for match in shown_checks]
+    return candidates
+
+
+_LINK = re.compile(r'<a href="([^"]*)">(.*?)</a>', re.DOTALL)
+_TAG = re.compile(r"<[^>]+>")
+
+
+def plain_text(html_text: str) -> str:
+    """Turn a bot message into plain text for the terminal."""
+    text = _LINK.sub(lambda m: f"{m.group(2)}: {m.group(1)}", html_text)
+    return html.unescape(_TAG.sub("", text))
 
 
 def format_results(
@@ -62,13 +122,8 @@ def format_results(
     """
     if not result.matches and not result.needs_check:
         return EMPTY_TEXT
+    candidates = shown_candidates(result, limit)
     shown_matches = result.matches[:limit]
-    shown_checks = result.needs_check[: max(limit - len(shown_matches), 0)]
-    candidates = [
-        (match, "Might fit: " if match.price == "possible" else "")
-        for match in shown_matches
-    ]
-    candidates += [(match, "Check price: ") for match in shown_checks]
     blocks: list[str] = []
     length = 0
     for match, prefix in candidates:
